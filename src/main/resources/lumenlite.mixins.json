@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "dev.lumenlite.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": ["SpriteAtlasTextureMixin"],
+  "injectors": { "defaultRequire": 1 }
+}
