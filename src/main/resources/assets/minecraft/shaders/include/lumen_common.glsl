@@ -1,4 +1,4 @@
-// Sky, noise: terrain shader ar atmosphere pass duitai use kore
+// Sky and noise, shared by the terrain shader and the atmosphere pass
 float lumenHash(vec2 p) {
     return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 }
