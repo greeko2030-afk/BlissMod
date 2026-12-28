@@ -14,7 +14,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Tin ta texture, block atlas er same size:
+ * Three textures, the same size as the block atlas:
  *  Sampler3 = _n (LabPBR normal RG, AO B, height A)
  *  Sampler4 = _s (smoothness R, F0 G, emission A)
  *  Sampler5 = sprite bounds (x/16, y/16, size/16, water flag)
@@ -81,7 +81,7 @@ public final class PbrAtlas {
         if (resource.isEmpty()) return 0;
 
         try (InputStream in = resource.get().getInputStream(); NativeImage src = NativeImage.read(in)) {
-            // animated texture hole prothom frame
+            // for animated textures, use the first frame
             int frameW = src.getWidth();
             int frameH = Math.min(src.getHeight(), frameW * h / w);
             for (int py = 0; py < h; py++) {

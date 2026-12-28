@@ -8,7 +8,7 @@ import net.minecraft.world.LightType;
 import net.minecraft.world.biome.Biome;
 import net.minecraft.world.biome.BiomeKeys;
 
-/** Biome onujayi fog color/density; hothat change na hoye dhire blend hoy. */
+/** Fog color and density per biome, blended gradually instead of switching. */
 public final class Atmosphere {
     public float r = 0.68f, g = 0.76f, b = 0.86f;
     public float density = 0.004f;
