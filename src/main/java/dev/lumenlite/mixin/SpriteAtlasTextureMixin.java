@@ -10,7 +10,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** Block atlas stitch hoye gele same layout e PBR atlas banay. */
+/** After the block atlas is stitched, builds PBR atlases with the same layout. */
 @Mixin(SpriteAtlasTexture.class)
 public abstract class SpriteAtlasTextureMixin {
     @Shadow
