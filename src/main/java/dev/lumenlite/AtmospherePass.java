@@ -21,7 +21,7 @@ import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 
-/** Ekta fullscreen pass: biome fog, sky, cloud, color grade. Raw LWJGL. */
+/** One fullscreen pass: biome fog, sky, cloud, color grade. Raw LWJGL. */
 public final class AtmospherePass {
     private static final Atmosphere ATMOSPHERE = new Atmosphere();
     private static int program, vao, colorTex, depthTex, width, height;
@@ -33,7 +33,7 @@ public final class AtmospherePass {
         ClientWorld world = context.world();
         Camera camera = context.camera();
         if (failed || world.getRegistryKey() != World.OVERWORLD) return;
-        // pani/lava/powder snow er vitore vanilla fog e thakuk
+        // inside water, lava or powder snow, keep the vanilla fog
         if (!camera.getSubmersionType().name().equals("NONE")) return;
 
         if (program == 0 && !init()) return;

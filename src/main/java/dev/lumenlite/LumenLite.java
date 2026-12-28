@@ -12,7 +12,7 @@ public class LumenLite implements ClientModInitializer {
     public void onInitializeClient() {
         Config.load();
         WorldRenderEvents.START.register(context -> PbrAtlas.bind());
-        // entity render er por, water (translucent) er jonno abar bind
+        // bind again after entities, for water (translucent)
         WorldRenderEvents.AFTER_ENTITIES.register(context -> {
             PbrAtlas.bind();
             SceneCopy.capture();

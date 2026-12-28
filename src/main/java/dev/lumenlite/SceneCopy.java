@@ -10,7 +10,7 @@ import org.lwjgl.opengl.GL14;
 
 import java.nio.ByteBuffer;
 
-/** Water er age opaque scene copy kore: Sampler6 = color, Sampler7 = depth. */
+/** Copies the opaque scene before water is drawn: Sampler6 = color, Sampler7 = depth. */
 public final class SceneCopy {
     private static int color, depth, width, height;
 
