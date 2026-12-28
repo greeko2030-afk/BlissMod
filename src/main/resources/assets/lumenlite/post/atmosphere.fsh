@@ -18,7 +18,7 @@ out vec4 fragColor;
 
 //#COMMON
 
-// ---- tune korar jayga ----
+// ---- tuning values ----
 const float FOG_BASE_Y = 63.0;
 const float FOG_HEIGHT_FALLOFF = 0.045;
 const float CLOUD_COVER = 0.46;
@@ -40,7 +40,7 @@ float distanceAt(vec2 at) {
     return length(p.xyz / p.w);
 }
 
-// kona ar block er gora te narom chaya
+// soft shadow in corners and at block bases
 float ambientOcclusion(float dist) {
     if (dist > 48.0) return 1.0;
     vec2 radius = vec2(textureSize(SceneDepth, 0).y) / vec2(textureSize(SceneDepth, 0)) * min(0.45 / dist, 0.05);
@@ -106,7 +106,7 @@ void main() {
     if (isSky) {
         vec3 sky = lumenSky(dir, SunDir);
         sky += vec3(1.0, 0.92, 0.75) * smoothstep(0.9993, 0.9997, dot(dir, SunDir)) * (1.0 - Rain);
-        // raat e vanilla moon/star rekhe dei
+        // keep the vanilla moon and stars at night
         sky += max(scene - 0.25, 0.0) * (1.0 - day);
 
         if (dir.y > 0.0) {
@@ -123,7 +123,7 @@ void main() {
 
     if (!isSky) color *= ambientOcclusion(dist);
 
-    // height fog: nich e ghono, upore patla
+    // height fog: dense low down, thin higher up
     float camF = exp(-FOG_HEIGHT_FALLOFF * clamp(CameraPos.y - FOG_BASE_Y, -16.0, 200.0));
     float k = FOG_HEIGHT_FALLOFF * dir.y * dist;
     float along = abs(k) < 0.001 ? 1.0 : (1.0 - exp(-clamp(k, -8.0, 40.0))) / k;
@@ -143,7 +143,7 @@ void main() {
     float nearSun = pow(max(dot(dir, SunDir), 0.0), 3.0);
     color += vec3(1.0, 0.82, 0.52) * godRays() * (0.12 + 0.55 * nearSun) * day * (1.0 - storm) * Outdoor;
     color += bloom() * 0.55;
-    // highlight narom kora
+    // soften highlights
     color = mix(color, 1.0 - exp(-color * 1.7), 0.25);
 
     // cinematic grade
