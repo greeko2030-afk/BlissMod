@@ -21,8 +21,8 @@ out vec4 fragColor;
 // ---- tuning values ----
 const float FOG_BASE_Y = 63.0;
 const float FOG_HEIGHT_FALLOFF = 0.045;
-const float CLOUD_COVER = 0.46;
-const int CLOUD_OCTAVES = 4;   // low-end PC: 3
+const float CLOUD_COVER = 0.50;
+const int CLOUD_OCTAVES = 3;   // low-end PC: 3
 
 float clouds(vec2 p) {
     float sum = 0.0, amp = 0.5;
@@ -42,30 +42,17 @@ float distanceAt(vec2 at) {
 
 // soft shadow in corners and at block bases
 float ambientOcclusion(float dist) {
-    if (dist > 48.0) return 1.0;
+    if (dist > 32.0) return 1.0;
     vec2 radius = vec2(textureSize(SceneDepth, 0).y) / vec2(textureSize(SceneDepth, 0)) * min(0.45 / dist, 0.05);
     float turn = lumenHash(gl_FragCoord.xy) * 0.785;
     float occ = 0.0;
-    for (int i = 0; i < 4; i++) {
-        float a = turn + float(i) * 0.785398;
+    for (int i = 0; i < 2; i++) {
+        float a = turn + float(i) * 1.570796;
         vec2 o = vec2(cos(a), sin(a)) * radius;
         float diff = dist - 0.5 * (distanceAt(uv + o) + distanceAt(uv - o));
         occ += clamp(diff * 5.0, 0.0, 1.0) * (1.0 - smoothstep(0.5, 1.5, diff));
     }
-    return 1.0 - occ * 0.13 * (1.0 - smoothstep(32.0, 48.0, dist));
-}
-
-vec3 bloom() {
-    vec2 px = 1.0 / vec2(textureSize(SceneColor, 0));
-    float scale = float(textureSize(SceneColor, 0).y) / 1080.0;
-    vec3 sum = vec3(0.0);
-    for (int i = 0; i < 16; i++) {
-        float a = float(i) * 2.39996;
-        float r = sqrt(float(i) + 0.5) * 7.0 * scale;
-        vec3 c = texture(SceneColor, uv + vec2(cos(a), sin(a)) * r * px).rgb;
-        sum += c * smoothstep(0.72, 1.0, max(c.r, max(c.g, c.b)));
-    }
-    return sum / 16.0;
+    return 1.0 - occ * 0.2 * (1.0 - smoothstep(20.0, 32.0, dist));
 }
 
 float godRays() {
@@ -74,14 +61,14 @@ float godRays() {
     vec2 sunUv = clip.xy / clip.w * 0.5 + 0.5;
     float visible = 1.0 - smoothstep(0.6, 1.3, length(sunUv - 0.5));
     if (visible <= 0.0) return 0.0;
-    vec2 delta = (sunUv - uv) / 32.0;
+    vec2 delta = (sunUv - uv) / 12.0;
     vec2 at = uv + delta * lumenHash(gl_FragCoord.xy);
     float light = 0.0, weight = 1.0, total = 0.0;
-    for (int i = 0; i < 32; i++) {
+    for (int i = 0; i < 12; i++) {
         float inside = step(0.0, at.x) * step(at.x, 1.0) * step(0.0, at.y) * step(at.y, 1.0);
         light += weight * inside * step(0.999999, texture(SceneDepth, at).r);
         total += weight;
-        weight *= 0.95;
+        weight *= 0.88;
         at += delta;
     }
     return light / total * visible;
@@ -113,7 +100,7 @@ void main() {
             vec2 p = dir.xz / (dir.y + 0.12) * 1.6 + vec2(Seconds * 0.008, 0.0) + CameraPos.xz * 0.0008;
             float n = clouds(p);
             float cover = smoothstep(CLOUD_COVER - storm * 0.3, CLOUD_COVER + 0.28 - storm * 0.2, n);
-            vec3 lit = mix(vec3(0.06, 0.07, 0.11), vec3(0.95, 0.96, 0.98), day);
+            vec3 lit = mix(vec3(0.06, 0.07, 0.11), vec3(0.88, 0.90, 0.94), day);
             vec3 shade = mix(vec3(0.03, 0.035, 0.06), vec3(0.55, 0.61, 0.70), day);
             vec3 cloud = mix(lit, shade, smoothstep(0.5, 0.82, n));
             sky = mix(sky, cloud, cover * smoothstep(0.0, 0.18, dir.y));
@@ -140,11 +127,15 @@ void main() {
     fogColor += vec3(0.35, 0.24, 0.10) * sunAmount;
     color = mix(color, fogColor, clamp(fog, 0.0, 0.93));
 
-    float nearSun = pow(max(dot(dir, SunDir), 0.0), 3.0);
-    color += vec3(1.0, 0.82, 0.52) * godRays() * (0.12 + 0.55 * nearSun) * day * (1.0 - storm) * Outdoor;
-    color += bloom() * 0.55;
-    // soften highlights
-    color = mix(color, 1.0 - exp(-color * 1.7), 0.25);
+    float nearSun = pow(max(dot(dir, SunDir), 0.0), 6.0);
+    if (!isSky && nearSun > 0.02) {
+        float rays = godRays() * nearSun * 0.3 * day * (1.0 - storm) * Outdoor;
+        color += vec3(1.0, 0.82, 0.52) * rays * (1.0 - clamp(color, 0.0, 1.0));
+    }
+
+    // roll off highlights; the grade curve below is only valid for 0..1
+    color = mix(color, 0.8 + 0.2 * (1.0 - exp(-(color - 0.8) * 5.0)), step(0.8, color));
+    color = clamp(color, 0.0, 1.0);
 
     // cinematic grade
     float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
