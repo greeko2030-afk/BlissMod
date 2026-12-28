@@ -16,7 +16,7 @@ out float vertexDistance;
 out vec4 vertexColor;
 out vec2 texCoord0;
 out vec3 viewPos;     // camera-relative, world axis
-out vec3 localPos;    // chunk section er vitore
+out vec3 localPos;    // position inside the chunk section
 out float skyLight;
 
 void main() {
