@@ -19,7 +19,7 @@ vec3 lumenSky(vec3 dir, vec3 sun) {
     float day = lumenDay(sun);
     float h = clamp(dir.y, 0.0, 1.0);
     vec3 zenith = mix(vec3(0.012, 0.018, 0.045), vec3(0.30, 0.50, 0.80), day);
-    vec3 horizon = mix(vec3(0.035, 0.045, 0.085), vec3(0.72, 0.80, 0.88), day);
+    vec3 horizon = mix(vec3(0.035, 0.045, 0.085), vec3(0.66, 0.76, 0.88), day);
     vec3 sky = mix(horizon, zenith, pow(h, 0.55));
     float dusk = (1.0 - smoothstep(0.0, 0.4, abs(sun.y))) * (1.0 - h);
     float toward = pow(max(dot(dir, sun), 0.0), 3.0);
