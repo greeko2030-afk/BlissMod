@@ -28,7 +28,7 @@ in float skyLight;
 
 out vec4 fragColor;
 
-// ---- tune korar jayga ----
+// ---- tuning values ----
 const int POM_STEPS = 12;          // low-end PC: 8
 const float POM_DEPTH = 0.20;      // block unit
 const float POM_NEAR = 16.0;
@@ -38,7 +38,7 @@ vec2 wrapUv(vec2 uv, vec2 origin, float size, vec2 atlas) {
     return (origin + mod(uv * atlas - origin, size)) / atlas;
 }
 
-// 16 block e exact repeat kore, tai chunk border e seam nei
+// repeats exactly every 16 blocks, so no seams at chunk borders
 vec3 waterNormal(vec2 p) {
     float t = GameTime * 6.28318530718;
     vec2 k = p * (6.28318530718 / 16.0);
@@ -50,12 +50,12 @@ vec3 waterNormal(vec2 p) {
     return normalize(vec3(-g.x, 1.0, -g.y));
 }
 
-// screen-space reflection: gach/pahar pani te
+// screen-space reflection of trees and hills on water
 vec4 traceReflection(vec3 origin, vec3 R) {
     float stepLen = 0.5;
     float t = stepLen * (0.5 + lumenHash(gl_FragCoord.xy));
     float prev = 0.0;
-    for (int i = 0; i < 28; i++) {
+    for (int i = 0; i < 16; i++) {
         vec4 clip = ProjMat * ModelViewMat * vec4(origin + R * t, 1.0);
         if (clip.w <= 0.0) break;
         vec2 at = clip.xy / clip.w * 0.5 + 0.5;
@@ -64,7 +64,7 @@ vec4 traceReflection(vec3 origin, vec3 R) {
         float scene = ProjMat[3][2] / (d * 2.0 - 1.0 + ProjMat[2][2]);
         if (d < 0.999999 && clip.w > scene && clip.w - scene < stepLen * 2.0 + 0.5) {
             float lo = prev, hi = t;
-            for (int j = 0; j < 5; j++) {
+            for (int j = 0; j < 4; j++) {
                 float mid = 0.5 * (lo + hi);
                 vec4 c = ProjMat * ModelViewMat * vec4(origin + R * mid, 1.0);
                 vec2 m = c.xy / c.w * 0.5 + 0.5;
@@ -76,7 +76,7 @@ vec4 traceReflection(vec3 origin, vec3 R) {
             return vec4(textureLod(Sampler6, at, 0.0).rgb, edge.x * edge.y);
         }
         prev = t;
-        stepLen *= 1.12;
+        stepLen *= 1.25;
         t += stepLen;
     }
     return vec4(0.0);
@@ -94,7 +94,7 @@ void main() {
     vec3 N = normalize(cross(px, py));
     if (dot(N, V) < 0.0) N = -N;
 
-    // vertex format na bodle tangent space
+    // tangent space without changing the vertex format
     float det = dx.x * dy.y - dy.x * dx.y;
     bool hasTbn = abs(det) > 1e-14;
     vec3 T = hasTbn ? (px * dy.y - py * dx.y) / det : vec3(1, 0, 0);
@@ -136,7 +136,7 @@ void main() {
     vec4 color = albedo * vertexColor * ColorModulator;
     if (color.a < AlphaCutoff) discard;
 
-    // GameTime theke surjer position
+    // sun position from GameTime
     float angle = (GameTime - 0.25) * 6.28318530718;
     vec3 sun = vec3(-sin(angle), cos(angle), 0.0);
     float day = lumenDay(sun);
@@ -163,7 +163,7 @@ void main() {
         vec4 s = textureLod(Sampler4, uv, 0.0);
         vec2 xy = n.rg * 2.0 - 1.0;
         float z = sqrt(max(1.0 - dot(xy, xy), 0.0));
-        // LabPBR DirectX normal: +Y = texture er nich dik
+        // LabPBR DirectX normal: +Y = down on the texture
         vec3 mapped = normalize(normalize(T) * xy.x + normalize(B) * xy.y + N * z);
 
         float relief = (max(dot(mapped, L), 0.0) - max(dot(N, L), 0.0)) * mix(0.15, 0.55, day) * skyLight;
@@ -177,17 +177,17 @@ void main() {
         vec3 tint = mix(vec3(1.0, 0.93, 0.80), albedo.rgb, metal);
         color.rgb += tint * spec * day * skyLight * fade;
 
-        // alpha 255 = emission nei
+        // alpha 255 = no emission
         if (s.a < 254.5 / 255.0) {
             float glow = s.a * 255.0 / 254.0;
             color.rgb = max(color.rgb, albedo.rgb * glow);
         }
     }
 
-    // golden sun, neel chaya
+    // golden sunlight, blue shade
     if (!water) {
         float facing = max(dot(N, L), 0.0);
-        vec3 warm = mix(vec3(1.14, 1.05, 0.90), vec3(1.28, 0.98, 0.72), 1.0 - smoothstep(0.0, 0.5, sun.y));
+        vec3 warm = mix(vec3(1.06, 1.02, 0.94), vec3(1.18, 0.98, 0.78), 1.0 - smoothstep(0.0, 0.5, sun.y));
         vec3 light = mix(vec3(0.86, 0.91, 1.02), warm, facing);
         color.rgb *= mix(vec3(1.0), light, day * skyLight);
     }
