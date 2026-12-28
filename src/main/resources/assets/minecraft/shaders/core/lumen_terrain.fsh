@@ -6,6 +6,10 @@ uniform sampler2D Sampler0;   // albedo atlas
 uniform sampler2D Sampler3;   // _n atlas
 uniform sampler2D Sampler4;   // _s atlas
 uniform sampler2D Sampler5;   // sprite bounds + water flag
+uniform sampler2D Sampler6;   // opaque scene color
+uniform sampler2D Sampler7;   // opaque scene depth
+uniform mat4 ModelViewMat;
+uniform mat4 ProjMat;
 
 uniform vec4 ColorModulator;
 uniform float FogStart;
@@ -44,6 +48,38 @@ vec3 waterNormal(vec2 p) {
     g += vec2(7, -4) * cos(dot(k, vec2(7, -4)) + t * 700.0) * 0.005;
     g += vec2(9, 11) * cos(dot(k, vec2(9, 11)) + t * 940.0) * 0.0025;
     return normalize(vec3(-g.x, 1.0, -g.y));
+}
+
+// screen-space reflection: gach/pahar pani te
+vec4 traceReflection(vec3 origin, vec3 R) {
+    float stepLen = 0.5;
+    float t = stepLen * (0.5 + lumenHash(gl_FragCoord.xy));
+    float prev = 0.0;
+    for (int i = 0; i < 28; i++) {
+        vec4 clip = ProjMat * ModelViewMat * vec4(origin + R * t, 1.0);
+        if (clip.w <= 0.0) break;
+        vec2 at = clip.xy / clip.w * 0.5 + 0.5;
+        if (any(lessThan(at, vec2(0.0))) || any(greaterThan(at, vec2(1.0)))) break;
+        float d = textureLod(Sampler7, at, 0.0).r;
+        float scene = ProjMat[3][2] / (d * 2.0 - 1.0 + ProjMat[2][2]);
+        if (d < 0.999999 && clip.w > scene && clip.w - scene < stepLen * 2.0 + 0.5) {
+            float lo = prev, hi = t;
+            for (int j = 0; j < 5; j++) {
+                float mid = 0.5 * (lo + hi);
+                vec4 c = ProjMat * ModelViewMat * vec4(origin + R * mid, 1.0);
+                vec2 m = c.xy / c.w * 0.5 + 0.5;
+                float md = textureLod(Sampler7, m, 0.0).r;
+                if (c.w > ProjMat[3][2] / (md * 2.0 - 1.0 + ProjMat[2][2])) { hi = mid; at = m; }
+                else lo = mid;
+            }
+            vec2 edge = smoothstep(vec2(0.0), vec2(0.1), at) * smoothstep(vec2(0.0), vec2(0.1), 1.0 - at);
+            return vec4(textureLod(Sampler6, at, 0.0).rgb, edge.x * edge.y);
+        }
+        prev = t;
+        stepLen *= 1.12;
+        t += stepLen;
+    }
+    return vec4(0.0);
 }
 
 void main() {
@@ -115,6 +151,8 @@ void main() {
         vec3 refl = mix(FogColor.rgb, lumenSky(R, sun), 0.55);
         float cloud = smoothstep(0.45, 0.75, lumenNoise(R.xz / (R.y + 0.2) * 3.0));
         refl = mix(refl, vec3(0.85, 0.88, 0.92) * mix(0.1, 1.0, day), cloud * 0.35);
+        vec4 hit = traceReflection(viewPos, R);
+        refl = mix(refl, hit.rgb, hit.a);
         vec3 body = color.rgb * 0.65;
         color.rgb = mix(body, refl * mix(0.3, 1.0, skyLight), clamp(fresnel * 1.4 + 0.08, 0.0, 1.0));
         float glint = pow(max(dot(wn, H), 0.0), 220.0) * day * skyLight;
@@ -144,6 +182,14 @@ void main() {
             float glow = s.a * 255.0 / 254.0;
             color.rgb = max(color.rgb, albedo.rgb * glow);
         }
+    }
+
+    // golden sun, neel chaya
+    if (!water) {
+        float facing = max(dot(N, L), 0.0);
+        vec3 warm = mix(vec3(1.14, 1.05, 0.90), vec3(1.28, 0.98, 0.72), 1.0 - smoothstep(0.0, 0.5, sun.y));
+        vec3 light = mix(vec3(0.86, 0.91, 1.02), warm, facing);
+        color.rgb *= mix(vec3(1.0), light, day * skyLight);
     }
 
     float fog = vertexDistance <= FogStart ? 0.0 : smoothstep(FogStart, FogEnd, vertexDistance);
