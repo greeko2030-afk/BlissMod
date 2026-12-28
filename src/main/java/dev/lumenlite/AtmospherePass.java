@@ -87,6 +87,10 @@ public final class AtmospherePass {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             GL20.glUniformMatrix4fv(loc("InvViewProj"), false, inverse.get(stack.mallocFloat(16)));
         }
+        Matrix4f viewProj = new Matrix4f(context.projectionMatrix()).mul(context.positionMatrix());
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            GL20.glUniformMatrix4fv(loc("ViewProj"), false, viewProj.get(stack.mallocFloat(16)));
+        }
         float angle = world.getSkyAngleRadians(tickDelta);
         float rain = world.getRainGradient(tickDelta);
         float thunder = world.getThunderGradient(tickDelta);

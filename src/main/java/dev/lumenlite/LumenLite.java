@@ -10,10 +10,15 @@ public class LumenLite implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
+        Config.load();
         WorldRenderEvents.START.register(context -> PbrAtlas.bind());
         // entity render er por, water (translucent) er jonno abar bind
-        WorldRenderEvents.AFTER_ENTITIES.register(context -> PbrAtlas.bind());
-        // rain/lightning er age, tai oigulo fog er upore thake
-        WorldRenderEvents.AFTER_TRANSLUCENT.register(AtmospherePass::render);
+        WorldRenderEvents.AFTER_ENTITIES.register(context -> {
+            PbrAtlas.bind();
+            SceneCopy.capture();
+        });
+        if (Config.atmosphere) {
+            WorldRenderEvents.AFTER_TRANSLUCENT.register(AtmospherePass::render);
+        }
     }
 }
