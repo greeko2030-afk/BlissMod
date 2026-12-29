@@ -12,6 +12,9 @@ uniform float Outdoor;
 uniform float Rain;
 uniform float Thunder;
 uniform float Seconds;
+uniform int VolumetricClouds;
+uniform int PlanarClouds;
+uniform int Ssao;
 
 in vec2 uv;
 out vec4 fragColor;
@@ -46,13 +49,13 @@ float ambientOcclusion(float dist) {
     vec2 radius = vec2(textureSize(SceneDepth, 0).y) / vec2(textureSize(SceneDepth, 0)) * min(0.45 / dist, 0.05);
     float turn = lumenHash(gl_FragCoord.xy) * 0.785;
     float occ = 0.0;
-    for (int i = 0; i < 2; i++) {
-        float a = turn + float(i) * 1.570796;
+    for (int i = 0; i < 4; i++) {
+        float a = turn + float(i) * 0.785398;
         vec2 o = vec2(cos(a), sin(a)) * radius;
         float diff = dist - 0.5 * (distanceAt(uv + o) + distanceAt(uv - o));
         occ += clamp(diff * 5.0, 0.0, 1.0) * (1.0 - smoothstep(0.5, 1.5, diff));
     }
-    return 1.0 - occ * 0.2 * (1.0 - smoothstep(20.0, 32.0, dist));
+    return 1.0 - occ * 0.12 * (1.0 - smoothstep(20.0, 32.0, dist));
 }
 
 float godRays() {
@@ -72,6 +75,59 @@ float godRays() {
         at += delta;
     }
     return light / total * visible;
+}
+
+const float CLOUD_BOTTOM = 170.0;
+const float CLOUD_TOP = 235.0;
+const int CLOUD_STEPS = 24;
+
+float noise3(vec3 p) {
+    float y = floor(p.y);
+    float f = p.y - y;
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(lumenNoise(p.xz + y * 37.1), lumenNoise(p.xz + (y + 1.0) * 37.1), f);
+}
+
+float cloudDensity(vec3 p, float storm) {
+    float h = (p.y - CLOUD_BOTTOM) / (CLOUD_TOP - CLOUD_BOTTOM);
+    if (h < 0.0 || h > 1.0) return 0.0;
+    vec3 q = (p + vec3(Seconds * 2.0, 0.0, 0.0)) * 0.012;
+    float n = noise3(q) * 0.60 + noise3(q * 2.7) * 0.27 + noise3(q * 6.1) * 0.13;
+    float shape = smoothstep(0.0, 0.18, h) * (1.0 - smoothstep(0.45, 1.0, h));
+    return clamp((n * shape - (0.40 - storm * 0.18)) * 4.0, 0.0, 1.0);
+}
+
+// rgb = cloud light, a = how much of the background is left
+vec4 cumulus(vec3 dir, float maxDist, float day, float storm) {
+    vec4 result = vec4(0.0, 0.0, 0.0, 1.0);
+    if (abs(dir.y) < 0.02) return result;
+    float t0 = (CLOUD_BOTTOM - CameraPos.y) / dir.y;
+    float t1 = (CLOUD_TOP - CameraPos.y) / dir.y;
+    float near = max(min(t0, t1), 0.0);
+    float far = min(min(max(t0, t1), maxDist), near + 500.0);
+    if (far <= near || near > 1800.0) return result;
+    float stepLen = (far - near) / float(CLOUD_STEPS);
+    float t = near + stepLen * lumenHash(gl_FragCoord.xy);
+    vec3 toLight = SunDir.y > 0.0 ? SunDir : -SunDir;
+    vec3 sunColor = mix(vec3(0.05, 0.06, 0.10), vec3(0.95, 0.90, 0.82), day) * (1.0 - storm * 0.6);
+    vec3 ambient = mix(vec3(0.02, 0.025, 0.05), vec3(0.45, 0.55, 0.70), day) * (1.0 - storm * 0.4);
+    for (int i = 0; i < CLOUD_STEPS; i++) {
+        vec3 p = CameraPos + dir * t;
+        float d = cloudDensity(p, storm);
+        if (d > 0.01) {
+            float shadow = exp(-2.5 * cloudDensity(p + toLight * 14.0, storm));
+            float alpha = 1.0 - exp(-d * stepLen * 0.07);
+            result.rgb += result.a * alpha * (ambient + sunColor * shadow * 0.55);
+            result.a *= 1.0 - alpha;
+            if (result.a < 0.03) break;
+        }
+        t += stepLen;
+    }
+    // fade out toward the horizon
+    float keep = 1.0 - smoothstep(900.0, 1800.0, near);
+    result.rgb *= keep;
+    result.a = mix(1.0, result.a, keep);
+    return result;
 }
 
 void main() {
@@ -96,19 +152,19 @@ void main() {
         // keep the vanilla moon and stars at night
         sky += max(scene - 0.25, 0.0) * (1.0 - day);
 
-        if (dir.y > 0.0) {
+        if (PlanarClouds == 1 && dir.y > 0.0) {
             vec2 p = dir.xz / (dir.y + 0.12) * 1.6 + vec2(Seconds * 0.008, 0.0) + CameraPos.xz * 0.0008;
-            float n = clouds(p);
+            float n = clouds(p * vec2(0.6, 1.8));
             float cover = smoothstep(CLOUD_COVER - storm * 0.3, CLOUD_COVER + 0.28 - storm * 0.2, n);
             vec3 lit = mix(vec3(0.06, 0.07, 0.11), vec3(0.88, 0.90, 0.94), day);
             vec3 shade = mix(vec3(0.03, 0.035, 0.06), vec3(0.55, 0.61, 0.70), day);
             vec3 cloud = mix(lit, shade, smoothstep(0.5, 0.82, n));
-            sky = mix(sky, cloud, cover * smoothstep(0.0, 0.18, dir.y));
+            sky = mix(sky, cloud, cover * smoothstep(0.0, 0.18, dir.y) * 0.45);
         }
         color = mix(scene, mix(sky, gray, storm * 0.8), Outdoor);
     }
 
-    if (!isSky) color *= ambientOcclusion(dist);
+    if (!isSky && Ssao == 1) color *= ambientOcclusion(dist);
 
     // height fog: dense low down, thin higher up
     float camF = exp(-FOG_HEIGHT_FALLOFF * clamp(CameraPos.y - FOG_BASE_Y, -16.0, 200.0));
@@ -126,6 +182,11 @@ void main() {
     fogColor = mix(fogColor, gray, storm * 0.5);
     fogColor += vec3(0.35, 0.24, 0.10) * sunAmount;
     color = mix(color, fogColor, clamp(fog, 0.0, 0.93));
+
+    if (VolumetricClouds == 1) {
+        vec4 c = cumulus(dir, isSky ? 1.0e6 : dist, day, storm);
+        color = mix(color, color * c.a + c.rgb, Outdoor);
+    }
 
     float nearSun = pow(max(dot(dir, SunDir), 0.0), 6.0);
     if (!isSky && nearSun > 0.02) {
