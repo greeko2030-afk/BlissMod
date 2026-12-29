@@ -9,9 +9,16 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Properties;
 
-/** config/lumenlite.properties: atmosphere=false disables the fog/sky/cloud pass (higher FPS). */
+/** config/lumenlite.properties: every effect defaults to on (extreme). */
 public final class Config {
     public static boolean atmosphere = true;
+    public static boolean volumetricClouds = true;
+    public static boolean planarClouds = true;
+    public static boolean ssao = true;
+    public static boolean bloom = true;
+    public static boolean depthOfField = true;
+    public static boolean lensFlare = true;
+    public static boolean chromaticAberration = true;
 
     private Config() {}
 
@@ -23,16 +30,26 @@ public final class Config {
                 try (Reader reader = Files.newBufferedReader(path)) {
                     props.load(reader);
                 }
-            } else {
-                props.setProperty("atmosphere", "true");
-                try (Writer writer = Files.newBufferedWriter(path)) {
-                    props.store(writer, "LumenLite. On a slow PC, set atmosphere=false.");
-                }
             }
-            atmosphere = Boolean.parseBoolean(props.getProperty("atmosphere", "true").trim());
+            atmosphere = flag(props, "atmosphere");
+            volumetricClouds = flag(props, "volumetric_clouds");
+            planarClouds = flag(props, "planar_clouds");
+            ssao = flag(props, "ssao");
+            bloom = flag(props, "bloom");
+            depthOfField = flag(props, "depth_of_field");
+            lensFlare = flag(props, "lens_flare");
+            chromaticAberration = flag(props, "chromatic_aberration");
+            try (Writer writer = Files.newBufferedWriter(path)) {
+                props.store(writer, "LumenLite. Set an effect to false for more FPS.");
+            }
         } catch (IOException e) {
             LumenLite.LOG.warn("Config read failed, using defaults", e);
         }
-        LumenLite.LOG.info("atmosphere={}", atmosphere);
+    }
+
+    private static boolean flag(Properties props, String key) {
+        String value = props.getProperty(key, "true").trim();
+        props.setProperty(key, value);
+        return Boolean.parseBoolean(value);
     }
 }

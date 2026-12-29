@@ -24,7 +24,7 @@ import java.nio.charset.StandardCharsets;
 /** One fullscreen pass: biome fog, sky, cloud, color grade. Raw LWJGL. */
 public final class AtmospherePass {
     private static final Atmosphere ATMOSPHERE = new Atmosphere();
-    private static int program, vao, colorTex, depthTex, width, height;
+    private static int program, postProgram, vao, colorTex, depthTex, width, height;
     private static boolean failed;
 
     private AtmospherePass() {}
@@ -71,6 +71,14 @@ public final class AtmospherePass {
         GL30.glBindVertexArray(vao);
         GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
 
+        // second pass reads the finished atmosphere image
+        GlStateManager._activeTexture(GL13.GL_TEXTURE0);
+        GlStateManager._bindTexture(colorTex);
+        GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
+        GL20.glUseProgram(postProgram);
+        setPostUniforms(context, world, tickDelta);
+        GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
+
         GL30.glBindVertexArray(prevVao);
         GL20.glUseProgram(prevProgram);
         GlStateManager._bindTexture(prevTex1);
@@ -107,6 +115,32 @@ public final class AtmospherePass {
         GL20.glUniform1f(loc("Rain"), rain);
         GL20.glUniform1f(loc("Thunder"), thunder);
         GL20.glUniform1f(loc("Seconds"), seconds);
+        GL20.glUniform1i(loc("VolumetricClouds"), Config.volumetricClouds ? 1 : 0);
+        GL20.glUniform1i(loc("PlanarClouds"), Config.planarClouds ? 1 : 0);
+        GL20.glUniform1i(loc("Ssao"), Config.ssao ? 1 : 0);
+    }
+
+    private static void setPostUniforms(WorldRenderContext context, ClientWorld world, float tickDelta) {
+        Matrix4f viewProj = new Matrix4f(context.projectionMatrix()).mul(context.positionMatrix());
+        Matrix4f inverse = new Matrix4f(viewProj).invert();
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            GL20.glUniformMatrix4fv(post("ViewProj"), false, viewProj.get(stack.mallocFloat(16)));
+            GL20.glUniformMatrix4fv(post("InvViewProj"), false, inverse.get(stack.mallocFloat(16)));
+        }
+        float angle = world.getSkyAngleRadians(tickDelta);
+        GL20.glUniform1i(post("SceneColor"), 0);
+        GL20.glUniform1i(post("SceneDepth"), 1);
+        GL20.glUniform3f(post("SunDir"), (float) -Math.sin(angle), (float) Math.cos(angle), 0.0f);
+        GL20.glUniform1f(post("Rain"), world.getRainGradient(tickDelta));
+        GL20.glUniform1f(post("Outdoor"), ATMOSPHERE.outdoor);
+        GL20.glUniform1i(post("Bloom"), Config.bloom ? 1 : 0);
+        GL20.glUniform1i(post("DepthOfField"), Config.depthOfField ? 1 : 0);
+        GL20.glUniform1i(post("LensFlare"), Config.lensFlare ? 1 : 0);
+        GL20.glUniform1i(post("ChromaticAberration"), Config.chromaticAberration ? 1 : 0);
+    }
+
+    private static int post(String name) {
+        return GL20.glGetUniformLocation(postProgram, name);
     }
 
     private static int loc(String name) {
@@ -136,26 +170,31 @@ public final class AtmospherePass {
         try {
             String common = read("/assets/minecraft/shaders/include/lumen_common.glsl");
             String vs = read("/assets/lumenlite/post/atmosphere.vsh");
-            String fs = read("/assets/lumenlite/post/atmosphere.fsh").replace("//#COMMON", common);
-            int v = compile(GL20.GL_VERTEX_SHADER, vs);
-            int f = compile(GL20.GL_FRAGMENT_SHADER, fs);
-            int p = GL20.glCreateProgram();
-            GL20.glAttachShader(p, v);
-            GL20.glAttachShader(p, f);
-            GL20.glLinkProgram(p);
-            if (GL20.glGetProgrami(p, GL20.GL_LINK_STATUS) == GL11.GL_FALSE) {
-                throw new IllegalStateException(GL20.glGetProgramInfoLog(p));
-            }
-            GL20.glDeleteShader(v);
-            GL20.glDeleteShader(f);
+            int atmosphere = link(vs, read("/assets/lumenlite/post/atmosphere.fsh").replace("//#COMMON", common));
+            postProgram = link(vs, read("/assets/lumenlite/post/post.fsh"));
             vao = GL30.glGenVertexArrays();
-            program = p;
+            program = atmosphere;
             return true;
         } catch (Exception e) {
             failed = true;
             LumenLite.LOG.error("Atmosphere pass disabled", e);
             return false;
         }
+    }
+
+    private static int link(String vs, String fs) {
+        int v = compile(GL20.GL_VERTEX_SHADER, vs);
+        int f = compile(GL20.GL_FRAGMENT_SHADER, fs);
+        int p = GL20.glCreateProgram();
+        GL20.glAttachShader(p, v);
+        GL20.glAttachShader(p, f);
+        GL20.glLinkProgram(p);
+        if (GL20.glGetProgrami(p, GL20.GL_LINK_STATUS) == GL11.GL_FALSE) {
+            throw new IllegalStateException(GL20.glGetProgramInfoLog(p));
+        }
+        GL20.glDeleteShader(v);
+        GL20.glDeleteShader(f);
+        return p;
     }
 
     private static int compile(int type, String source) {
