@@ -103,6 +103,53 @@ float caustic(vec2 p) {
     return pow(1.0 - abs(v) * 0.5, 6.0);
 }
 
+// ---- lava: hot at the source, cooling into dark crust down the flow ----
+// heat 1 = source (cracked, glowing), ~0.5 = flowing orange with crust patches, 0 = cooled black rope lava
+vec3 lavaLook(vec2 xz, float heat, vec2 flow, float tilt) {
+    // slow drift along the flow, faster on steeper ground
+    vec2 drift = flow * GameTime * 96.0 * (0.4 + 0.6 * tilt);
+    vec2 p = xz * 2.0;
+    vec2 warp = vec2(tileNoise(p * 0.5 - drift * 0.25, vec2(16.0)),
+                     tileNoise(p * 0.5 + 7.0 - drift * 0.25, vec2(16.0))) - 0.5;
+    vec2 q = p + warp * 2.2 - drift;
+    float base = tileNoise(q, vec2(32.0)) * 0.55 + tileNoise(q * 2.0, vec2(64.0)) * 0.30
+               + tileNoise(q * 4.0, vec2(128.0)) * 0.15;
+    float n = clamp((base - 0.25) / 0.5, 0.0, 1.0);
+
+    // how much of the surface is crust: almost all far away, almost none at the source
+    float thr = smoothstep(0.12, 0.88, heat);
+    float crust = smoothstep(thr - 0.07, thr + 0.07, 1.0 - n);
+    crust = clamp(crust * (1.0 - smoothstep(0.80, 0.96, heat)), 0.0, 1.0);
+
+    // glowing cracks in the middle of the molten part (last picture: yellow veins on red)
+    float ridge = 1.0 - abs(2.0 * tileNoise(q * 1.6 + 3.1, vec2(52.0)) - 1.0);
+    float cracks = smoothstep(0.80, 0.97, ridge);
+
+    vec3 deepRed = vec3(0.62, 0.07, 0.015);
+    vec3 orange = vec3(1.00, 0.40, 0.04);
+    vec3 yellow = vec3(1.00, 0.78, 0.22);
+    vec3 molten = mix(deepRed, orange, smoothstep(0.15, 0.85, n));
+    molten = mix(molten, yellow, cracks * (0.35 + 0.65 * heat));
+    molten = mix(molten, yellow, smoothstep(0.55, 1.0, n) * heat * 0.6);
+    molten *= 1.0 + 0.5 * heat;
+
+    // cooled rope lava: grey-black with fine ridges, only a faint red glow in the cracks
+    float rope = 0.5 + 0.5 * sin((q.x * 0.8 + q.y * 0.6 + base * 7.0) * 5.0);
+    vec3 rock = mix(vec3(0.035, 0.032, 0.036), vec3(0.17, 0.15, 0.16), tileNoise(q * 3.0, vec2(96.0)));
+    rock *= 0.65 + 0.7 * rope;
+    vec3 glowCrack = deepRed * cracks * (0.25 + 0.9 * heat) * 1.4;
+    return mix(molten, rock + glowCrack, crust);
+}
+
+// water that flows: soft long ripples pushed along the slope instead of frame-by-frame texture
+vec2 flowRipple(vec2 xz, vec2 dir) {
+    vec2 p = xz * 2.5 - dir * GameTime * 1500.0;
+    vec2 e = vec2(0.25, 0.0);
+    float a = tileNoise(p + e.xy, vec2(40.0)) - tileNoise(p - e.xy, vec2(40.0));
+    float b = tileNoise(p + e.yx, vec2(40.0)) - tileNoise(p - e.yx, vec2(40.0));
+    return vec2(a, b);
+}
+
 float linearZ(float d) {
     return ProjMat[3][2] / (d * 2.0 - 1.0 + ProjMat[2][2]);
 }
@@ -191,15 +238,34 @@ void main() {
         }
     }
 
+    // lava heat comes from the surface height: a source is nearly full, each block of flow is one level lower
+    float heightFrac = fract(localPos.y + 0.001);
+    float hx = dFdx(heightFrac), hy = dFdy(heightFrac);   // derivatives outside any branch
     float heat = 0.0;
+    vec2 lavaFlow = vec2(0.0, 1.0);
+    float lavaTilt = 0.0;
     if (lava && size > 0.0) {
-        heat = tileNoise(localPos.xz * 0.5 + GameTime * 320.0, vec2(8.0));
-        vec2 warp = vec2(heat, tileNoise(localPos.zx * 0.5 - GameTime * 240.0, vec2(8.0))) - 0.5;
-        uv = wrapUv(texCoord0 + warp * 0.25 * size / atlas, origin, size, atlas);
+        float h = N.y > 0.5 ? heightFrac : 0.62;
+        heat = clamp((h - 0.12) / 0.78, 0.0, 1.0);
+        if (N.y > 0.5) {
+            // downhill direction from the height gradient on screen
+            float det2 = px.x * py.z - px.z * py.x;
+            if (abs(det2) > 1e-8) {
+                vec2 g = vec2(py.z * hx - px.z * hy, -py.x * hx + px.x * hy) / det2;
+                lavaTilt = clamp(length(g) * 2.0, 0.0, 1.0);
+                if (lavaTilt > 0.02) lavaFlow = -normalize(g);
+            }
+        }
+        uv = wrapUv(texCoord0, origin, size, atlas);
     }
 
     vec4 albedo = textureGrad(Sampler0, uv, dx, dy);
     vec4 color = albedo * vertexColor * ColorModulator;
+    if (water && size > 0.0) {
+        // mip 4 of a 16x16 sprite = its average colour: no pixel pattern, no frame stepping
+        vec4 avg = textureLod(Sampler0, (origin + 0.5 * size) / atlas, 4.0);
+        color = vec4(avg.rgb * vertexColor.rgb * ColorModulator.rgb, albedo.a * vertexColor.a * ColorModulator.a);
+    }
     if (color.a < AlphaCutoff) discard;
 
     // sun position from GameTime
@@ -219,6 +285,9 @@ void main() {
 
         vec2 slope = waterSlope(localPos.xz) * mix(0.3, 1.0, smoothstep(0.0, 1.2, thick));
         slope += hitSlope(viewPos);
+        // flowing water: gentle ripples travelling downhill, stronger on steeper surface
+        float flowAmt = 1.0 - smoothstep(0.93, 0.995, N.y);
+        if (flowAmt > 0.0) slope += flowRipple(localPos.xz, normalize(N.xz + 0.0001)) * flowAmt * 0.12;
         if (LumenRain > 0.0) slope += rainRipple(localPos.xz) * LumenRain * skyLight;
         vec3 wn = normalize(vec3(-slope.x, 1.0, -slope.y));
 
@@ -249,7 +318,7 @@ void main() {
         color.rgb = mix(body, refl, fresnel) + vec3(1.0, 0.9, 0.7) * glint * 1.4;
 
         // foam on shores and on sloped, flowing water
-        float edge = max(1.0 - smoothstep(0.0, 0.3, depthDown), (1.0 - smoothstep(0.96, 0.999, N.y)) * 0.8);
+        float edge = max(1.0 - smoothstep(0.0, 0.3, depthDown), (1.0 - smoothstep(0.96, 0.999, N.y)) * 0.45);
         float froth = tileNoise(localPos.xz * 4.0 + slope * 8.0 + GameTime * 640.0, vec2(64.0));
         color.rgb = mix(color.rgb, vec3(0.9, 0.93, 0.95) * lit, edge * smoothstep(0.35, 0.75, froth));
         color.a = 1.0;
@@ -260,7 +329,8 @@ void main() {
         color.rgb = mix(color.rgb, vec3(0.88, 0.93, 0.97) * lit, streak * 0.65);
         color.a = max(color.a, streak * 0.9);
     } else if (lava) {
-        color.rgb = albedo.rgb * mix(0.65, 1.45, smoothstep(0.25, 0.75, heat));
+        if (size > 0.0) color.rgb = lavaLook(localPos.xz, heat, lavaFlow, lavaTilt);
+        else color.rgb = albedo.rgb;
     } else if (pbr) {
         vec4 n = textureLod(Sampler3, uv, 0.0);
         vec4 s = textureLod(Sampler4, uv, 0.0);
