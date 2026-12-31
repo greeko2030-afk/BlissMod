@@ -20,6 +20,10 @@ public final class Config {
     public static boolean lensFlare = true;
     public static boolean chromaticAberration = true;
 
+    public static boolean fakePhysics = true;
+
+    public static boolean gameplayPhysics = true;
+
     private Config() {}
 
     public static void load() {
@@ -32,6 +36,8 @@ public final class Config {
                 }
             }
             atmosphere = flag(props, "atmosphere");
+            gameplayPhysics = flag(props, "gameplay_physics");
+            fakePhysics = flag(props, "fake_physics");
             volumetricClouds = flag(props, "volumetric_clouds");
             planarClouds = flag(props, "planar_clouds");
             ssao = flag(props, "ssao");
@@ -43,7 +49,7 @@ public final class Config {
                 props.store(writer, "LumenLite. Set an effect to false for more FPS.");
             }
         } catch (IOException e) {
-            LumenLite.LOG.warn("Config read failed, using defaults", e);
+            org.slf4j.LoggerFactory.getLogger("lumenlite").warn("Config read failed, using defaults", e);
         }
     }
 

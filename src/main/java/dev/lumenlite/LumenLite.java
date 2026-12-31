@@ -1,7 +1,14 @@
 package dev.lumenlite;
 
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
+import net.minecraft.client.gl.GlUniform;
+import net.minecraft.client.gl.ShaderProgram;
+import net.minecraft.client.render.GameRenderer;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.biome.Biome;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -11,7 +18,11 @@ public class LumenLite implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         Config.load();
-        WorldRenderEvents.START.register(context -> PbrAtlas.bind());
+        if (Config.fakePhysics || Config.gameplayPhysics) ClientTickEvents.END_CLIENT_TICK.register(FakePhysics::tick);
+        WorldRenderEvents.START.register(context -> {
+            PbrAtlas.bind();
+            setRain(context);
+        });
         // bind again after entities, for water (translucent)
         WorldRenderEvents.AFTER_ENTITIES.register(context -> {
             PbrAtlas.bind();
@@ -19,6 +30,22 @@ public class LumenLite implements ClientModInitializer {
         });
         if (Config.atmosphere) {
             WorldRenderEvents.AFTER_TRANSLUCENT.register(AtmospherePass::render);
+        }
+    }
+
+    /** Rain strength for the terrain shaders, zero in dry and snowy biomes. */
+    private static void setRain(WorldRenderContext context) {
+        BlockPos pos = context.camera().getBlockPos();
+        boolean rainy = context.world().getBiome(pos).value().getPrecipitation(pos) == Biome.Precipitation.RAIN;
+        float rain = rainy ? context.world().getRainGradient(context.tickCounter().getTickDelta(false)) : 0.0f;
+        ShaderProgram[] programs = {
+                GameRenderer.getRenderTypeSolidProgram(), GameRenderer.getRenderTypeCutoutProgram(),
+                GameRenderer.getRenderTypeCutoutMippedProgram(), GameRenderer.getRenderTypeTranslucentProgram()};
+        for (ShaderProgram program : programs) {
+            if (program == null) continue;
+            GlUniform uniform = program.getUniform("LumenRain");
+            if (uniform != null) uniform.set(rain);
+            if (Config.fakePhysics) FakePhysics.upload(program, context.camera().getPos());
         }
     }
 }

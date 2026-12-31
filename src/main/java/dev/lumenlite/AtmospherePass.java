@@ -174,6 +174,8 @@ public final class AtmospherePass {
             postProgram = link(vs, read("/assets/lumenlite/post/post.fsh"));
             vao = GL30.glGenVertexArrays();
             program = atmosphere;
+            // shows which backend runs the GL calls (native, D3D12, Zink/Vulkan)
+            LumenLite.LOG.info("Renderer: {} | {}", GL11.glGetString(GL11.GL_RENDERER), GL11.glGetString(GL11.GL_VERSION));
             return true;
         } catch (Exception e) {
             failed = true;

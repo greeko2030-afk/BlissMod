@@ -17,7 +17,7 @@ import java.util.Optional;
  * Three textures, the same size as the block atlas:
  *  Sampler3 = _n (LabPBR normal RG, AO B, height A)
  *  Sampler4 = _s (smoothness R, F0 G, emission A)
- *  Sampler5 = sprite bounds (x/16, y/16, size/16, water flag)
+ *  Sampler5 = sprite bounds (x/16, y/16, size/16, material code)
  */
 public final class PbrAtlas {
     // NativeImage color order: ABGR
@@ -58,7 +58,7 @@ public final class PbrAtlas {
             int r = aligned ? x / 16 : 0;
             int g = aligned ? y / 16 : 0;
             int blue = aligned ? sw / 16 : 0;
-            int a = water ? 255 : 0;
+            int a = water ? 255 : material(id.getPath());
             fill(b, x, y, sw, sh, (a << 24) | (blue << 16) | (g << 8) | r);
         }
 
@@ -73,6 +73,18 @@ public final class PbrAtlas {
         RenderSystem.setShaderTexture(3, normals.getGlId());
         RenderSystem.setShaderTexture(4, specular.getGlId());
         RenderSystem.setShaderTexture(5, bounds.getGlId());
+    }
+
+    /** 64 lava, 128 plant, 160 upper half of a tall plant, 192 leaves and kelp. */
+    private static int material(String path) {
+        String name = path.substring(path.lastIndexOf('/') + 1);
+        if (!path.startsWith("block/")) return 0;
+        if (name.equals("lava_still") || name.equals("lava_flow")) return 64;
+        if (name.equals("tall_grass_top") || name.equals("large_fern_top") || name.equals("tall_seagrass_top")) return 160;
+        if (name.endsWith("_leaves") || name.equals("kelp") || name.equals("kelp_plant")) return 192;
+        if (name.matches("short_grass|fern|tall_grass_bottom|large_fern_bottom|seagrass|tall_seagrass_bottom|dandelion"
+                + "|poppy|blue_orchid|allium|azure_bluet|oxeye_daisy|cornflower|lily_of_the_valley|.*_tulip|wheat_stage\\d")) return 128;
+        return 0;
     }
 
     private static int blit(NativeImage target, Identifier sprite, String suffix, int x, int y, int w, int h) {
