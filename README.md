@@ -22,6 +22,13 @@ Shader pack / Iris chara atmosphere, water ar LabPBR.
 - Server side: multiplayer e server eo mod lagbe. Bondho: `gameplay_physics=false`
 - Sabdhan: item water stream, mob farm er behaviour bodlate pare
 
+## 0.4 e notun
+- **Bug fix:** `atmosphere.fsh` e `noise3` naam ta GLSL er built-in function (vec3 return kore), tai Intel driver e `overloaded functions must have the same return type` error diye "Atmosphere pass disabled" hoto. Naam `cloudNoise3` kora hoyeche
+- **Clear water:** pani r bhitore vanilla fog nei. Alo distance onujayi shoshito hoy (lal age, tarpor shobuj, neel shesh), kintu dekha jay onek dure. Bondho: `clear_water=false`
+- **Lava:** source = fatol, holud rag er molten (last pic), flow er moddhe komola + kalo crust (3rd pic), source theke dure thanda kalo rope lava (2nd pic). Rong ta lava surface er height (source theke koy level niche) theke ase
+- **Lava flow:** vanilla overworld e 3 block, ekhon 7 block (vanilla fluid er max). Real life e 10-50+ km jay, kintu Minecraft fluid e max 8 level, tai 7 block ei sorbocho. Bondho: `lava_flow_far=false`
+- **Water flow:** pixelated texture er bodole smooth rong, flowing pani te dhal er dike chola norom ripple
+
 ## Graphics backend
 Mod ta OpenGL e lekha. D3D12 ba Vulkan e chalate Mesa (GLOn12 / Zink) er moto translation layer lage, mod nije switch kore na. `latest.log` e `Renderer:` line dekho. Backend gulo te ekhono test hoyni.
 
