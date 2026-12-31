@@ -15,6 +15,7 @@ uniform float Seconds;
 uniform int VolumetricClouds;
 uniform int PlanarClouds;
 uniform int Ssao;
+uniform int Underwater;
 
 in vec2 uv;
 out vec4 fragColor;
@@ -81,7 +82,7 @@ const float CLOUD_BOTTOM = 170.0;
 const float CLOUD_TOP = 235.0;
 const int CLOUD_STEPS = 24;
 
-float noise3(vec3 p) {
+float cloudNoise3(vec3 p) {
     float y = floor(p.y);
     float f = p.y - y;
     f = f * f * (3.0 - 2.0 * f);
@@ -92,7 +93,7 @@ float cloudDensity(vec3 p, float storm) {
     float h = (p.y - CLOUD_BOTTOM) / (CLOUD_TOP - CLOUD_BOTTOM);
     if (h < 0.0 || h > 1.0) return 0.0;
     vec3 q = (p + vec3(Seconds * 2.0, 0.0, 0.0)) * 0.012;
-    float n = noise3(q) * 0.60 + noise3(q * 2.7) * 0.27 + noise3(q * 6.1) * 0.13;
+    float n = cloudNoise3(q) * 0.60 + cloudNoise3(q * 2.7) * 0.27 + cloudNoise3(q * 6.1) * 0.13;
     float shape = smoothstep(0.0, 0.18, h) * (1.0 - smoothstep(0.45, 1.0, h));
     return clamp((n * shape - (0.40 - storm * 0.18)) * 4.0, 0.0, 1.0);
 }
@@ -130,6 +131,31 @@ vec4 cumulus(vec3 dir, float maxDist, float day, float storm) {
     return result;
 }
 
+vec3 grade(vec3 color) {
+    // roll off highlights; the grade curve below is only valid for 0..1
+    color = mix(color, 0.8 + 0.2 * (1.0 - exp(-(color - 0.8) * 5.0)), step(0.8, color));
+    color = clamp(color, 0.0, 1.0);
+
+    // cinematic grade
+    float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+    color = mix(vec3(luma), color, 1.08);
+    color = mix(color, color * color * (3.0 - 2.0 * color), 0.18);
+    color += (lumenHash(gl_FragCoord.xy) - 0.5) / 255.0;
+    return color;
+}
+
+// clear water like real life: no fog wall, light is absorbed per colour (red first)
+vec3 underwater(vec3 scene, vec3 dir, float dist, bool isSky, float day) {
+    const vec3 ABSORB = vec3(0.048, 0.015, 0.0065);   // per block
+    vec3 light = vec3(0.35 + 0.65 * day);
+    // sunlight reaches less deep the lower you look
+    vec3 deep = vec3(0.015, 0.09, 0.24) * light * (0.55 + 0.9 * clamp(dir.y * 0.5 + 0.5, 0.0, 1.0));
+    float d = isSky ? 160.0 : dist;
+    vec3 through = exp(-ABSORB * d);
+    vec3 base = isSky ? deep : scene;
+    return base * through + deep * (1.0 - through);
+}
+
 void main() {
     vec3 scene = texture(SceneColor, uv).rgb;
     float depth = texture(SceneDepth, uv).r;
@@ -141,6 +167,12 @@ void main() {
     float dist = isSky ? 320.0 : length(rel);
 
     float day = lumenDay(SunDir);
+    if (Underwater == 1) {
+        vec3 c = underwater(scene, dir, dist, isSky, day);
+        if (!isSky && Ssao == 1) c *= ambientOcclusion(dist);
+        fragColor = vec4(grade(c), 1.0);
+        return;
+    }
     float storm = max(Rain * 0.6, Thunder);
     float sunAmount = pow(max(dot(dir, SunDir), 0.0), 8.0) * day * (1.0 - Rain);
     vec3 gray = vec3(0.45, 0.49, 0.54) * mix(0.12, 1.0, day);
@@ -194,15 +226,5 @@ void main() {
         color += vec3(1.0, 0.82, 0.52) * rays * (1.0 - clamp(color, 0.0, 1.0));
     }
 
-    // roll off highlights; the grade curve below is only valid for 0..1
-    color = mix(color, 0.8 + 0.2 * (1.0 - exp(-(color - 0.8) * 5.0)), step(0.8, color));
-    color = clamp(color, 0.0, 1.0);
-
-    // cinematic grade
-    float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
-    color = mix(vec3(luma), color, 1.08);
-    color = mix(color, color * color * (3.0 - 2.0 * color), 0.18);
-    color += (lumenHash(gl_FragCoord.xy) - 0.5) / 255.0;
-
-    fragColor = vec4(color, 1.0);
+    fragColor = vec4(grade(color), 1.0);
 }
