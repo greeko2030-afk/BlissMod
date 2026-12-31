@@ -18,6 +18,9 @@ uniform vec4 FogColor;
 uniform float GameTime;
 uniform float AlphaCutoff;
 uniform int PomEnabled;
+uniform float LumenRain;
+uniform vec4 LumenHit0, LumenHit1, LumenHit2, LumenHit3, LumenHit4, LumenHit5, LumenHit6, LumenHit7;
+
 
 in float vertexDistance;
 in vec4 vertexColor;
@@ -38,16 +41,70 @@ vec2 wrapUv(vec2 uv, vec2 origin, float size, vec2 atlas) {
     return (origin + mod(uv * atlas - origin, size)) / atlas;
 }
 
-// repeats exactly every 16 blocks, so no seams at chunk borders
-vec3 waterNormal(vec2 p) {
-    float t = GameTime * 6.28318530718;
-    vec2 k = p * (6.28318530718 / 16.0);
+const float TAU = 6.28318530718;
+
+// gravity + capillary dispersion: w^2 = (g k + (sigma/rho) k^3) tanh(k h)
+// whole cycles per day and per 16 blocks, so no jumps and no seams
+vec2 wave(vec2 p, vec2 n, float height) {
+    vec2 k = n * (TAU / 16.0);
+    float len = length(k);
+    float w = sqrt((9.81 * len + 0.000073 * len * len * len) * tanh(len * 4.0));
+    float cycles = floor(w * 1200.0 / TAU + 0.5);
+    return k * cos(dot(k, p) + cycles * TAU * GameTime) * height;
+}
+
+vec2 waterSlope(vec2 p) {
+    return wave(p, vec2(3, 1), 0.030) + wave(p, vec2(-2, 5), 0.012) + wave(p, vec2(7, -4), 0.005)
+         + wave(p, vec2(9, 11), 0.0018) + wave(p, vec2(-17, -13), 0.0007);
+}
+
+vec2 rainRipple(vec2 p) {
+    vec2 cell = floor(p * 2.0);
+    vec2 id = mod(cell, 32.0);
+    float h = lumenHash(id);
+    float age = fract(GameTime * 1440.0 + h);
+    vec2 d = p - (cell + 0.5) * 0.5 - (vec2(h, lumenHash(id + 7.7)) - 0.5) * 0.12;
+    float r = length(d);
+    float x = (r - age * 0.18) * 70.0;
+    return d / max(r, 0.001) * cos(x) * exp(-x * x * 0.08) * (1.0 - age) * 0.3;
+}
+
+// entity ripples: a ring that travels, spreads and dies out
+vec2 hitSlope(vec3 at) {
+    vec4 hits[8] = vec4[8](LumenHit0, LumenHit1, LumenHit2, LumenHit3, LumenHit4, LumenHit5, LumenHit6, LumenHit7);
     vec2 g = vec2(0.0);
-    g += vec2(3, 1) * cos(dot(k, vec2(3, 1)) + t * 320.0) * 0.016;
-    g += vec2(-2, 5) * cos(dot(k, vec2(-2, 5)) + t * 460.0) * 0.010;
-    g += vec2(7, -4) * cos(dot(k, vec2(7, -4)) + t * 700.0) * 0.005;
-    g += vec2(9, 11) * cos(dot(k, vec2(9, 11)) + t * 940.0) * 0.0025;
-    return normalize(vec3(-g.x, 1.0, -g.y));
+    for (int i = 0; i < 8; i++) {
+        float level = floor(hits[i].w / 10.0);
+        if (level < 1.0 || abs(at.y - hits[i].y) > 1.0) continue;
+        float age = hits[i].w - level * 10.0;
+        vec2 d = at.xz - hits[i].xz;
+        float r = length(d);
+        float x = (r - age * 1.5) * 11.0;
+        g += d / max(r, 0.001) * sin(x) * exp(-x * x * 0.05 - age * 1.3) * level * 0.14 / sqrt(1.0 + r * 2.0);
+    }
+    return g;
+}
+
+// tiling value noise
+float tileNoise(vec2 p, vec2 period) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = lumenHash(mod(i, period)), b = lumenHash(mod(i + vec2(1, 0), period));
+    float c = lumenHash(mod(i + vec2(0, 1), period)), d = lumenHash(mod(i + 1.0, period));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+// painted light net on the river bed, no photons traced
+float caustic(vec2 p) {
+    float t = GameTime * TAU;
+    vec2 q = p * (TAU / 16.0);
+    q += 0.12 * sin(q.yx * 6.0 + t * 300.0);
+    float v = sin(q.x * 9.0 + q.y * 4.0 + t * 420.0) + sin(q.y * 10.0 - q.x * 3.0 - t * 360.0);
+    return pow(1.0 - abs(v) * 0.5, 6.0);
+}
+
+float linearZ(float d) {
+    return ProjMat[3][2] / (d * 2.0 - 1.0 + ProjMat[2][2]);
 }
 
 // screen-space reflection of trees and hills on water
@@ -104,9 +161,11 @@ void main() {
     vec2 atlas = vec2(textureSize(Sampler0, 0));
     vec2 origin = floor(info.rg * 255.0 + 0.5) * 16.0;
     float size = floor(info.b * 255.0 + 0.5) * 16.0;
-    bool water = info.a > 0.5;
+    int kind = int(info.a * 255.0 + 0.5);
+    bool water = kind == 255;
+    bool lava = kind == 64;
     float fade = 1.0 - smoothstep(POM_NEAR, POM_FAR, dist);
-    bool pbr = !water && hasTbn && size > 0.0 && fade > 0.0;
+    bool pbr = !water && !lava && hasTbn && size > 0.0 && fade > 0.0;
 
     if (pbr && PomEnabled == 1) {
         vec3 ray = -V * (POM_DEPTH * fade / max(dot(V, N), 0.25)) + N * POM_DEPTH * fade;
@@ -132,6 +191,13 @@ void main() {
         }
     }
 
+    float heat = 0.0;
+    if (lava && size > 0.0) {
+        heat = tileNoise(localPos.xz * 0.5 + GameTime * 320.0, vec2(8.0));
+        vec2 warp = vec2(heat, tileNoise(localPos.zx * 0.5 - GameTime * 240.0, vec2(8.0))) - 0.5;
+        uv = wrapUv(texCoord0 + warp * 0.25 * size / atlas, origin, size, atlas);
+    }
+
     vec4 albedo = textureGrad(Sampler0, uv, dx, dy);
     vec4 color = albedo * vertexColor * ColorModulator;
     if (color.a < AlphaCutoff) discard;
@@ -143,21 +209,58 @@ void main() {
     vec3 L = sun.y > -0.05 ? sun : -sun;
     vec3 H = normalize(L + V);
 
+    float lit = mix(0.15, 1.0, day) * max(skyLight, 0.2);
     if (water && N.y > 0.7) {
-        vec3 wn = waterNormal(localPos.xz);
+        vec2 screen = gl_FragCoord.xy / vec2(textureSize(Sampler6, 0));
+        float waterZ = linearZ(gl_FragCoord.z);
+        float perZ = dist / waterZ;
+        float bedZ = linearZ(textureLod(Sampler7, screen, 0.0).r);
+        float thick = max(bedZ - waterZ, 0.0) * perZ;
+
+        vec2 slope = waterSlope(localPos.xz) * mix(0.3, 1.0, smoothstep(0.0, 1.2, thick));
+        slope += hitSlope(viewPos);
+        if (LumenRain > 0.0) slope += rainRipple(localPos.xz) * LumenRain * skyLight;
+        vec3 wn = normalize(vec3(-slope.x, 1.0, -slope.y));
+
+        // fake refraction: nudge the copied scene
+        vec2 bent = screen + wn.xz * 0.05 * min(thick, 1.0) / max(1.0, dist * 0.15);
+        float bentZ = linearZ(textureLod(Sampler7, bent, 0.0).r);
+        if (bentZ > waterZ) thick = (bentZ - waterZ) * perZ;
+        else bent = screen;
+
+        // Beer-Lambert: red dies first
+        vec3 through = exp(-thick * vec3(0.42, 0.10, 0.07));
+        vec3 bed = textureLod(Sampler6, bent, 0.0).rgb;
+        vec2 bedXZ = localPos.xz - V.xz * thick;
+        float depthDown = thick * max(V.y, 0.0);
+        bed *= 1.0 + caustic(bedXZ) * 0.7 * day * skyLight * exp(-depthDown * 0.3) * smoothstep(0.05, 0.4, depthDown);
+        vec3 body = mix(color.rgb * 0.45, bed, through);
+
         vec3 R = reflect(-V, wn);
         R.y = abs(R.y);
-        float fresnel = 0.04 + 0.96 * pow(1.0 - max(dot(V, wn), 0.0), 5.0);
+        float fresnel = 0.02 + 0.98 * pow(1.0 - max(dot(V, wn), 0.0), 5.0);
         vec3 refl = mix(FogColor.rgb, lumenSky(R, sun), 0.55);
         float cloud = smoothstep(0.45, 0.75, lumenNoise(R.xz / (R.y + 0.2) * 3.0));
         refl = mix(refl, vec3(0.85, 0.88, 0.92) * mix(0.1, 1.0, day), cloud * 0.35);
         vec4 hit = traceReflection(viewPos, R);
-        refl = mix(refl, hit.rgb, hit.a);
-        vec3 body = color.rgb * 0.65;
-        color.rgb = mix(body, refl * mix(0.3, 1.0, skyLight), clamp(fresnel * 1.4 + 0.08, 0.0, 1.0));
-        float glint = pow(max(dot(wn, H), 0.0), 220.0) * day * skyLight;
-        color.rgb += vec3(1.0, 0.9, 0.7) * glint * 1.4;
-        color.a = clamp(mix(0.62, 0.95, fresnel) + glint, 0.0, 1.0);
+        refl = mix(refl * mix(0.3, 1.0, skyLight), hit.rgb, hit.a);
+
+        float glint = pow(max(dot(wn, H), 0.0), 220.0) * day * skyLight * (1.0 - LumenRain);
+        color.rgb = mix(body, refl, fresnel) + vec3(1.0, 0.9, 0.7) * glint * 1.4;
+
+        // foam on shores and on sloped, flowing water
+        float edge = max(1.0 - smoothstep(0.0, 0.3, depthDown), (1.0 - smoothstep(0.96, 0.999, N.y)) * 0.8);
+        float froth = tileNoise(localPos.xz * 4.0 + slope * 8.0 + GameTime * 640.0, vec2(64.0));
+        color.rgb = mix(color.rgb, vec3(0.9, 0.93, 0.95) * lit, edge * smoothstep(0.35, 0.75, froth));
+        color.a = 1.0;
+    } else if (water && abs(N.y) < 0.5) {
+        // waterfall: streaks of air sliding down
+        vec2 q = vec2((localPos.x + localPos.z) * 6.0, localPos.y * 1.5 + GameTime * 9600.0);
+        float streak = smoothstep(0.45, 0.85, tileNoise(q, vec2(96.0, 24.0)));
+        color.rgb = mix(color.rgb, vec3(0.88, 0.93, 0.97) * lit, streak * 0.65);
+        color.a = max(color.a, streak * 0.9);
+    } else if (lava) {
+        color.rgb = albedo.rgb * mix(0.65, 1.45, smoothstep(0.25, 0.75, heat));
     } else if (pbr) {
         vec4 n = textureLod(Sampler3, uv, 0.0);
         vec4 s = textureLod(Sampler4, uv, 0.0);
@@ -184,8 +287,27 @@ void main() {
         }
     }
 
+    if (!water && !lava && N.y > 0.9) {
+        // rain: darker ground and puddles that mirror the grey sky
+        float wet = LumenRain * smoothstep(0.88, 0.96, skyLight);
+        if (wet > 0.0) {
+            float puddle = smoothstep(0.50, 0.68, tileNoise(localPos.xz * 0.5, vec2(8.0)));
+            vec2 ring = rainRipple(localPos.xz) * puddle;
+            vec3 pn = normalize(vec3(-ring.x, 1.0, -ring.y));
+            float fr = 0.02 + 0.98 * pow(1.0 - max(dot(V, pn), 0.0), 5.0);
+            vec3 grey = vec3(0.55, 0.60, 0.68) * mix(0.12, 1.0, day);
+            color.rgb *= 1.0 - 0.28 * wet;
+            color.rgb = mix(color.rgb, grey, clamp(fr * 2.0 + 0.12, 0.0, 0.8) * puddle * wet);
+        }
+        // snow sparkle that changes as you move
+        if (min(albedo.r, albedo.g) > 0.86 && dist < 24.0) {
+            float s = lumenHash(mod(floor(localPos.xz * 16.0), 256.0) + floor(V.xz * 24.0));
+            color.rgb += step(0.992, s) * day * skyLight * 0.5 * (1.0 - LumenRain);
+        }
+    }
+
     // golden sunlight, blue shade
-    if (!water) {
+    if (!water && !lava) {
         float facing = max(dot(N, L), 0.0);
         vec3 warm = mix(vec3(1.06, 1.02, 0.94), vec3(1.18, 0.98, 0.78), 1.0 - smoothstep(0.0, 0.5, sun.y));
         vec3 light = mix(vec3(0.86, 0.91, 1.02), warm, facing);
