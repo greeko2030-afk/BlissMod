@@ -1,6 +1,8 @@
 // Sky and noise, shared by the terrain shader and the atmosphere pass
 float lumenHash(vec2 p) {
-    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+    vec3 q = fract(p.xyx * 0.1031);
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z);
 }
 
 float lumenNoise(vec2 p) {
