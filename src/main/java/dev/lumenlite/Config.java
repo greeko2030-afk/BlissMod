@@ -20,6 +20,11 @@ public final class Config {
     public static boolean lensFlare = true;
     public static boolean chromaticAberration = true;
 
+    /** no fog wall under water, light is absorbed by distance instead */
+    public static boolean clearWater = true;
+    /** lava spreads 7 blocks in the overworld too (vanilla: 3) */
+    public static boolean lavaFlowFar = true;
+
     public static boolean fakePhysics = true;
 
     public static boolean gameplayPhysics = true;
@@ -38,6 +43,8 @@ public final class Config {
             atmosphere = flag(props, "atmosphere");
             gameplayPhysics = flag(props, "gameplay_physics");
             fakePhysics = flag(props, "fake_physics");
+            clearWater = flag(props, "clear_water");
+            lavaFlowFar = flag(props, "lava_flow_far");
             volumetricClouds = flag(props, "volumetric_clouds");
             planarClouds = flag(props, "planar_clouds");
             ssao = flag(props, "ssao");

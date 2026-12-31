@@ -33,8 +33,10 @@ public final class AtmospherePass {
         ClientWorld world = context.world();
         Camera camera = context.camera();
         if (failed || world.getRegistryKey() != World.OVERWORLD) return;
-        // inside water, lava or powder snow, keep the vanilla fog
-        if (!camera.getSubmersionType().name().equals("NONE")) return;
+        // lava and powder snow keep the vanilla fog; clear water gets its own look
+        String submersion = camera.getSubmersionType().name();
+        boolean underwater = submersion.equals("WATER") && Config.clearWater;
+        if (!submersion.equals("NONE") && !underwater) return;
 
         if (program == 0 && !init()) return;
 
@@ -68,6 +70,7 @@ public final class AtmospherePass {
 
         GL20.glUseProgram(program);
         setUniforms(context, world, camera, tickDelta);
+        GL20.glUniform1i(loc("Underwater"), underwater ? 1 : 0);
         GL30.glBindVertexArray(vao);
         GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
 
