@@ -8,6 +8,23 @@ Shader pack / Iris chara atmosphere, water ar LabPBR.
 - Water: wave normal, sky + cloud reflection, sun glint
 - LabPBR: `_n.png` (normal, AO, height -> POM), `_s.png` (specular, metal, emission)
 
+## 0.2 e notun (shob fake, kono simulation nai)
+- Water: physics-based wave speed, refraction, depth onujayi rong, caustics, foam, waterfall streak
+- Brishti: pani te ripple, matite puddle
+- Grass/leaves/kelp batashe dole, payer kache ghash shore jay
+- Lava flow + glow, snow sparkle
+- Fake physics (shudhu dekhte): entity-r ripple/wake, splash crown, ghash nuye spring er moto fire ashe, lafiye porle dhulo. Bondho: `fake_physics=false`
+
+## Gameplay physics (0.3)
+- Bhari item (iron, stone, ingot, ore) pani te dube jay
+- 4 block er beshi theke porle ashpasher mob/player/item dhakka khay
+- Brishti/jhor e boat ar bhasha item dheu te note
+- Server side: multiplayer e server eo mod lagbe. Bondho: `gameplay_physics=false`
+- Sabdhan: item water stream, mob farm er behaviour bodlate pare
+
+## Graphics backend
+Mod ta OpenGL e lekha. D3D12 ba Vulkan e chalate Mesa (GLOn12 / Zink) er moto translation layer lage, mod nije switch kore na. `latest.log` e `Renderer:` line dekho. Backend gulo te ekhono test hoyni.
+
 ## Ki nei
 - Shadow map, god ray, bloom
 - Water e gach/terrain er reflection (shudhu sky)
@@ -19,7 +36,7 @@ GLSL shader gulo compile + link test pass koreche. **Java code Minecraft er sath
 ## Build
 1. JDK 21 install koro
 2. Folder e terminal khule: `gradlew build` (Linux/Mac: `./gradlew build`). Prothom bar internet lagbe.
-3. `build/libs/lumenlite-0.1.0.jar` ta `mods` folder e rakho, sathe Fabric API
+3. `build/libs/lumenlite-0.3.0.jar` ta `mods` folder e rakho, sathe Fabric API
 
 PC te build na korte chaile: folder er sob file (`.github` soho) ekta GitHub repo te upload koro, Actions tab theke jar download koro.
 
