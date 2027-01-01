@@ -45,6 +45,7 @@
     {"name": "LumenHit5", "type": "float", "count": 4, "values": [0, 0, 0, 0]},
     {"name": "LumenHit6", "type": "float", "count": 4, "values": [0, 0, 0, 0]},
     {"name": "LumenHit7", "type": "float", "count": 4, "values": [0, 0, 0, 0]},
+    {"name": "LumenSun", "type": "float", "count": 3, "values": [0, 1, 0]},
     {"name": "LumenRain", "type": "float", "count": 1, "values": [0]},
     {
       "name": "ModelViewMat",

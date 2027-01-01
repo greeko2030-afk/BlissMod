@@ -58,6 +58,20 @@ void main() {
             pos.xz += bend * weight;
         }
     }
+    // only raised fluid surface vertices move (block corners stay put, so no gaps)
+    if ((kind == 255 || kind == 64) && fract(Position.y) > 0.05) {
+        vec2 w = Position.xz * (6.28318530718 / 16.0);
+        float t = GameTime * 6.28318530718;
+        if (kind == 255) {
+            pos.y += (sin(w.x * 3.0 + w.y + t * 600.0) * 0.6 + sin(w.y * 5.0 - w.x * 2.0 + t * 880.0) * 0.4)
+                     * (0.035 + LumenRain * 0.015) - 0.015;
+        } else {
+            // rounded toes plus slow swelling as fresh lava pushes under the crust
+            float lobe = abs(sin(w.x * 5.0 + sin(w.y * 3.0)) * sin(w.y * 6.0 + sin(w.x * 2.0)));
+            float swell = 0.5 + 0.5 * sin(t * 90.0 + w.x * 2.0 + w.y * 3.0);
+            pos.y += lobe * (0.05 + 0.04 * swell) - 0.02;
+        }
+    }
     gl_Position = ProjMat * ModelViewMat * vec4(pos, 1.0);
 
     vertexDistance = FogShape == 0 ? length(pos) : max(length(pos.xz), abs(pos.y));

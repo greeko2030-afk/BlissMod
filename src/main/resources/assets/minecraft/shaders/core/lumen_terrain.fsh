@@ -19,6 +19,7 @@ uniform float GameTime;
 uniform float AlphaCutoff;
 uniform int PomEnabled;
 uniform float LumenRain;
+uniform vec3 LumenSun;
 uniform vec4 LumenHit0, LumenHit1, LumenHit2, LumenHit3, LumenHit4, LumenHit5, LumenHit6, LumenHit7;
 
 
@@ -138,7 +139,17 @@ vec3 lavaLook(vec2 xz, float heat, vec2 flow, float tilt) {
     vec3 rock = mix(vec3(0.035, 0.032, 0.036), vec3(0.17, 0.15, 0.16), tileNoise(q * 3.0, vec2(96.0)));
     rock *= 0.65 + 0.7 * rope;
     vec3 glowCrack = deepRed * cracks * (0.25 + 0.9 * heat) * 1.4;
-    return mix(molten, rock + glowCrack, crust);
+    // pahoehoe turns into rough clinker (aa) where cooled lava is sheared on a slope
+    float aa = smoothstep(0.15, 0.6, tilt) * (1.0 - smoothstep(0.35, 0.65, heat));
+    float lump = tileNoise(q * 5.0, vec2(160.0));
+    float chip = tileNoise(q * 11.0 + 5.0, vec2(352.0));
+    vec3 clinker = mix(vec3(0.02, 0.016, 0.015), vec3(0.20, 0.12, 0.09), smoothstep(0.3, 0.75, lump))
+                 * (0.6 + 0.8 * chip);
+    rock = mix(rock, clinker, aa);
+    // bright breakout lines where a new toe pushes through the crust
+    float toe = 1.0 - abs(2.0 * tileNoise(q * 0.7 + 11.0, vec2(22.4)) - 1.0);
+    vec3 breakout = orange * smoothstep(0.955, 0.995, toe) * smoothstep(0.1, 0.5, heat) * crust;
+    return mix(molten, rock + glowCrack, crust) + breakout;
 }
 
 // water that flows: soft long ripples pushed along the slope instead of frame-by-frame texture
@@ -269,8 +280,7 @@ void main() {
     if (color.a < AlphaCutoff) discard;
 
     // sun position from GameTime
-    float angle = (GameTime - 0.25) * 6.28318530718;
-    vec3 sun = vec3(-sin(angle), cos(angle), 0.0);
+    vec3 sun = LumenSun;
     float day = lumenDay(sun);
     vec3 L = sun.y > -0.05 ? sun : -sun;
     vec3 H = normalize(L + V);
@@ -315,13 +325,28 @@ void main() {
         refl = mix(refl * mix(0.3, 1.0, skyLight), hit.rgb, hit.a);
 
         float glint = pow(max(dot(wn, H), 0.0), 220.0) * day * skyLight * (1.0 - LumenRain);
-        color.rgb = mix(body, refl, fresnel) + vec3(1.0, 0.9, 0.7) * glint * 1.4;
+        float moonGlint = pow(max(dot(wn, H), 0.0), 320.0) * (1.0 - day) * step(sun.y, -0.05)
+                        * skyLight * (1.0 - LumenRain);
+        color.rgb = mix(body, refl, fresnel) + vec3(1.0, 0.9, 0.7) * glint * 1.4
+                  + vec3(0.55, 0.68, 0.95) * moonGlint * 0.45;
 
         // foam on shores and on sloped, flowing water
         float edge = max(1.0 - smoothstep(0.0, 0.3, depthDown), (1.0 - smoothstep(0.96, 0.999, N.y)) * 0.45);
         float froth = tileNoise(localPos.xz * 4.0 + slope * 8.0 + GameTime * 640.0, vec2(64.0));
         color.rgb = mix(color.rgb, vec3(0.9, 0.93, 0.95) * lit, edge * smoothstep(0.35, 0.75, froth));
         color.a = 1.0;
+    } else if (water && N.y < -0.7) {
+        // seen from below: sky only inside a ~48.6 degree cone, mirror-like outside it
+        vec2 slope = waterSlope(localPos.xz) + hitSlope(viewPos);
+        if (LumenRain > 0.0) slope += rainRipple(localPos.xz) * LumenRain * skyLight;
+        vec3 wn = normalize(vec3(-slope.x * 2.0, 1.0, -slope.y * 2.0));
+        float cosUp = max(dot(-V, wn), 0.0);
+        float window = smoothstep(0.62, 0.71, cosUp);
+        float rim = window * (1.0 - window) * 4.0;
+        vec3 mirror = vec3(0.012, 0.075, 0.12) * mix(0.3, 1.0, day);
+        vec3 clear = lumenSky(normalize(vec3(-V.x * 1.33, max(cosUp, 0.1), -V.z * 1.33)), sun);
+        color.rgb = mix(mirror, clear, window) + vec3(0.25, 0.45, 0.5) * rim * day * skyLight * 0.35;
+        color.a = mix(0.82, 0.28, window);
     } else if (water && abs(N.y) < 0.5) {
         // waterfall: streaks of air sliding down
         vec2 q = vec2((localPos.x + localPos.z) * 6.0, localPos.y * 1.5 + GameTime * 9600.0);
