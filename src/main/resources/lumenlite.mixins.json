@@ -2,6 +2,13 @@
   "required": true,
   "package": "dev.lumenlite.mixin",
   "compatibilityLevel": "JAVA_21",
-  "client": ["SpriteAtlasTextureMixin", "BackgroundRendererMixin", "LavaFluidMixin"],
-  "injectors": { "defaultRequire": 1 }
+  "client": [
+    "SpriteAtlasTextureMixin",
+    "BackgroundRendererMixin",
+    "LavaFluidMixin",
+    "FluidRendererMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
 }
