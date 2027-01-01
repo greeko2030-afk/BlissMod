@@ -59,20 +59,21 @@ float ambientOcclusion(float dist) {
     return 1.0 - occ * 0.12 * (1.0 - smoothstep(20.0, 32.0, dist));
 }
 
-float godRays() {
-    vec4 clip = ViewProj * vec4(SunDir * 100.0, 1.0);
+// light shafts: march from the pixel toward the sun (or moon), blocked by solid geometry
+float godRays(vec3 lightDir) {
+    vec4 clip = ViewProj * vec4(lightDir * 100.0, 1.0);
     if (clip.w <= 0.0) return 0.0;
     vec2 sunUv = clip.xy / clip.w * 0.5 + 0.5;
-    float visible = 1.0 - smoothstep(0.6, 1.3, length(sunUv - 0.5));
+    float visible = 1.0 - smoothstep(0.7, 1.5, length(sunUv - 0.5));
     if (visible <= 0.0) return 0.0;
-    vec2 delta = (sunUv - uv) / 12.0;
+    vec2 delta = (sunUv - uv) / 24.0;
     vec2 at = uv + delta * lumenHash(gl_FragCoord.xy);
     float light = 0.0, weight = 1.0, total = 0.0;
-    for (int i = 0; i < 12; i++) {
+    for (int i = 0; i < 24; i++) {
         float inside = step(0.0, at.x) * step(at.x, 1.0) * step(0.0, at.y) * step(at.y, 1.0);
         light += weight * inside * step(0.999999, texture(SceneDepth, at).r);
         total += weight;
-        weight *= 0.88;
+        weight *= 0.93;
         at += delta;
     }
     return light / total * visible;
@@ -110,15 +111,19 @@ vec4 cumulus(vec3 dir, float maxDist, float day, float storm) {
     float stepLen = (far - near) / float(CLOUD_STEPS);
     float t = near + stepLen * lumenHash(gl_FragCoord.xy);
     vec3 toLight = SunDir.y > 0.0 ? SunDir : -SunDir;
-    vec3 sunColor = mix(vec3(0.05, 0.06, 0.10), vec3(0.95, 0.90, 0.82), day) * (1.0 - storm * 0.6);
-    vec3 ambient = mix(vec3(0.02, 0.025, 0.05), vec3(0.45, 0.55, 0.70), day) * (1.0 - storm * 0.4);
+    float cday = smoothstep(-0.20, 0.06, SunDir.y);   // clouds stay lit until after sunset
+    float golden = 1.0 - smoothstep(0.05, 0.45, abs(SunDir.y));
+    vec3 sunColor = mix(vec3(0.05, 0.06, 0.10), mix(vec3(0.95, 0.90, 0.82), vec3(1.30, 0.70, 0.36), golden), cday)
+                  * (1.0 - storm * 0.6);
+    vec3 ambient = mix(vec3(0.02, 0.025, 0.05), mix(vec3(0.52, 0.62, 0.76), vec3(0.66, 0.50, 0.52), golden), cday)
+                 * (1.0 - storm * 0.4);
     for (int i = 0; i < CLOUD_STEPS; i++) {
         vec3 p = CameraPos + dir * t;
         float d = cloudDensity(p, storm);
         if (d > 0.01) {
             float shadow = exp(-2.5 * cloudDensity(p + toLight * 14.0, storm));
             float alpha = 1.0 - exp(-d * stepLen * 0.07);
-            result.rgb += result.a * alpha * (ambient + sunColor * shadow * 0.55);
+            result.rgb += result.a * alpha * (ambient + sunColor * mix(0.35, 1.0, shadow) * 0.55);
             result.a *= 1.0 - alpha;
             if (result.a < 0.03) break;
         }
@@ -144,16 +149,46 @@ vec3 grade(vec3 color) {
     return color;
 }
 
-// clear water like real life: no fog wall, light is absorbed per colour (red first)
+// clear water: absorption (red dies first) plus scattering haze from suspended particles
 vec3 underwater(vec3 scene, vec3 dir, float dist, bool isSky, float day) {
-    const vec3 ABSORB = vec3(0.048, 0.015, 0.0065);   // per block
-    vec3 light = vec3(0.35 + 0.65 * day);
-    // sunlight reaches less deep the lower you look
-    vec3 deep = vec3(0.015, 0.09, 0.24) * light * (0.55 + 0.9 * clamp(dir.y * 0.5 + 0.5, 0.0, 1.0));
+    const vec3 ABSORB = vec3(0.060, 0.018, 0.011);   // per block
+    const float SCATTER = 0.028;                     // turbidity: higher = murkier
+    float light = (0.25 + 0.75 * day) * mix(0.35, 1.0, Outdoor);
+    vec3 deep = vec3(0.012, 0.11, 0.19) * light * (0.55 + 0.9 * clamp(dir.y * 0.5 + 0.5, 0.0, 1.0));
     float d = isSky ? 160.0 : dist;
-    vec3 through = exp(-ABSORB * d);
-    vec3 base = isSky ? deep : scene;
-    return base * through + deep * (1.0 - through);
+    vec3 color = (isSky ? deep : scene) * exp(-ABSORB * d);
+
+    // drifting, uneven cloud of particles, not a flat painted layer
+    vec3 mid = CameraPos + dir * min(d, 12.0);
+    float plume = 0.6 + 0.8 * lumenNoise(mid.xz * 0.12 + vec2(mid.y * 0.2, Seconds * 0.08));
+    float veil = 1.0 - exp(-SCATTER * plume * d);
+    color = mix(color, deep * 1.25 + vec3(0.0, 0.025, 0.02) * light, veil);
+
+    // sun shafts swaying with the surface waves
+    vec3 sun = SunDir.y > 0.0 ? SunDir : -SunDir;
+    float shafts = 0.0;
+    for (int i = 0; i < 8; i++) {
+        float t = (float(i) + lumenHash(gl_FragCoord.xy)) * 2.5;
+        if (t > d) break;
+        vec3 p = CameraPos + dir * t;
+        vec2 top = p.xz + sun.xz / max(sun.y, 0.25) * max(63.0 - p.y, 0.0);
+        float n = lumenNoise(top * 0.45 + vec2(Seconds * 0.35, Seconds * 0.22))
+                * lumenNoise(top * 0.80 - vec2(Seconds * 0.25, 0.0));
+        shafts += smoothstep(0.30, 0.62, n) * exp(-t * 0.09);
+    }
+    color += vec3(0.20, 0.52, 0.55) * shafts * 0.07 * day * Outdoor * (1.0 - Rain * 0.7);
+
+    // tiny floating specks close to the eye
+    for (int i = 0; i < 4; i++) {
+        float t = 1.2 + float(i) * 1.4;
+        if (t > d) break;
+        vec3 p = (CameraPos + dir * t) * 3.0 + vec3(Seconds * 0.12, Seconds * 0.05, Seconds * 0.08);
+        vec3 c = floor(p);
+        if (lumenHash(c.xz + c.y * 17.0) > 0.93) {
+            color += vec3(0.30, 0.42, 0.40) * light * (1.0 - smoothstep(0.04, 0.12, length(fract(p) - 0.5)));
+        }
+    }
+    return color;
 }
 
 void main() {
@@ -188,8 +223,10 @@ void main() {
             vec2 p = dir.xz / (dir.y + 0.12) * 1.6 + vec2(Seconds * 0.008, 0.0) + CameraPos.xz * 0.0008;
             float n = clouds(p * vec2(0.6, 1.8));
             float cover = smoothstep(CLOUD_COVER - storm * 0.3, CLOUD_COVER + 0.28 - storm * 0.2, n);
-            vec3 lit = mix(vec3(0.06, 0.07, 0.11), vec3(0.88, 0.90, 0.94), day);
-            vec3 shade = mix(vec3(0.03, 0.035, 0.06), vec3(0.55, 0.61, 0.70), day);
+            float cday = smoothstep(-0.20, 0.06, SunDir.y);
+            float golden = 1.0 - smoothstep(0.05, 0.45, abs(SunDir.y));
+            vec3 lit = mix(vec3(0.06, 0.07, 0.11), mix(vec3(0.88, 0.90, 0.94), vec3(1.0, 0.66, 0.42), golden), cday);
+            vec3 shade = mix(vec3(0.03, 0.035, 0.06), mix(vec3(0.55, 0.61, 0.70), vec3(0.62, 0.43, 0.47), golden), cday);
             vec3 cloud = mix(lit, shade, smoothstep(0.5, 0.82, n));
             sky = mix(sky, cloud, cover * smoothstep(0.0, 0.18, dir.y) * 0.45);
         }
@@ -206,11 +243,14 @@ void main() {
     vec2 wp = CameraPos.xz + rel.xz * 0.5;
     float patchy = 0.7 + 0.6 * lumenNoise(wp * 0.045 + vec2(Seconds * 0.05, 0.0));
 
-    float amount = Density * (1.0 + Rain * 1.5) * camF * along * dist * patchy;
+    float golden = 1.0 - smoothstep(0.0, 0.35, abs(SunDir.y));
+    float amount = Density * (1.0 + golden * 1.2) * (1.0 + Rain * 1.5) * camF * along * dist * patchy;
     float fog = (1.0 - exp(-amount)) * Outdoor;
     if (isSky) fog *= 1.0 - smoothstep(0.0, 0.45, dir.y);
 
     vec3 fogColor = BiomeFog * mix(0.10, 1.0, day);
+    vec3 horizonSky = lumenSky(normalize(vec3(dir.x, 0.03, dir.z + 0.001)), SunDir);
+    fogColor = mix(fogColor, horizonSky, golden * 0.6);
     fogColor = mix(fogColor, gray, storm * 0.5);
     fogColor += vec3(0.35, 0.24, 0.10) * sunAmount;
     color = mix(color, fogColor, clamp(fog, 0.0, 0.93));
@@ -220,10 +260,14 @@ void main() {
         color = mix(color, color * c.a + c.rgb, Outdoor);
     }
 
-    float nearSun = pow(max(dot(dir, SunDir), 0.0), 6.0);
-    if (!isSky && nearSun > 0.02) {
-        float rays = godRays() * nearSun * 0.3 * day * (1.0 - storm) * Outdoor;
-        color += vec3(1.0, 0.82, 0.52) * rays * (1.0 - clamp(color, 0.0, 1.0));
+    vec3 lightDir = SunDir.y > -0.05 ? SunDir : -SunDir;
+    float nearSun = pow(max(dot(dir, lightDir), 0.0), 4.0);
+    if (nearSun > 0.02) {
+        vec3 rayColor = SunDir.y > -0.05
+            ? mix(vec3(1.0, 0.86, 0.62), vec3(1.0, 0.55, 0.22), golden) * (0.40 + 0.30 * golden) * max(day, golden)
+            : vec3(0.35, 0.45, 0.70) * 0.14;
+        float rays = godRays(lightDir) * nearSun * (isSky ? 0.45 : 1.0) * (1.0 - storm) * Outdoor;
+        color += rayColor * rays * (1.0 - clamp(color, 0.0, 1.0));
     }
 
     fragColor = vec4(grade(color), 1.0);
