@@ -136,10 +136,44 @@ vec4 cumulus(vec3 dir, float maxDist, float day, float storm) {
     return result;
 }
 
+// slow curtains of green and violet light on clear nights
+vec3 aurora(vec3 dir) {
+    if (dir.y < 0.08) return vec3(0.0);
+    vec3 sum = vec3(0.0);
+    for (int i = 0; i < 8; i++) {
+        float layer = float(i) / 8.0;
+        vec2 p = dir.xz / dir.y * (1.0 + layer * 0.35);
+        float wave = lumenNoise(p * 0.7 + vec2(Seconds * 0.015, 0.0)) * 3.0;
+        float band = pow(max(1.0 - abs(sin(p.x * 1.3 + wave)), 0.0), 8.0) * lumenNoise(p * 2.0 - Seconds * 0.03);
+        sum += mix(vec3(0.05, 0.9, 0.45), vec3(0.4, 0.2, 0.8), layer) * band * (1.0 - layer);
+    }
+    return sum * 0.16 * smoothstep(0.08, 0.35, dir.y);
+}
+
+// short screen-space march toward the sun: small objects cast shadows on the ground
+float contactShadow(vec3 rel, float dist) {
+    if (dist > 40.0 || SunDir.y < 0.05) return 1.0;
+    float jitter = lumenHash(gl_FragCoord.xy);
+    for (int i = 1; i <= 10; i++) {
+        vec3 p = rel * 0.996 + SunDir * (float(i) - jitter * 0.5) * 0.14;
+        vec4 clip = ViewProj * vec4(p, 1.0);
+        if (clip.w <= 0.0) break;
+        vec2 at = clip.xy / clip.w * 0.5 + 0.5;
+        if (any(lessThan(at, vec2(0.0))) || any(greaterThan(at, vec2(1.0)))) break;
+        float behind = length(p) - distanceAt(at);
+        if (behind > 0.08 && behind < 0.7) return 0.78;
+    }
+    return 1.0;
+}
+
 vec3 grade(vec3 color) {
     // roll off highlights; the grade curve below is only valid for 0..1
     color = mix(color, 0.8 + 0.2 * (1.0 - exp(-(color - 0.8) * 5.0)), step(0.8, color));
     color = clamp(color, 0.0, 1.0);
+    // fitted ACES filmic curve, blended in lightly
+    vec3 x = color * 0.8;
+    vec3 film = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+    color = mix(color, film, 0.35);
 
     // cinematic grade
     float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
@@ -216,6 +250,10 @@ void main() {
     if (isSky) {
         vec3 sky = lumenSky(dir, SunDir);
         sky += vec3(1.0, 0.92, 0.75) * smoothstep(0.9993, 0.9997, dot(dir, SunDir)) * (1.0 - Rain);
+        // forward scattering: soft halo around the sun
+        float mu = max(dot(dir, SunDir), 0.0);
+        sky += vec3(1.0, 0.75, 0.45) * (pow(mu, 32.0) * 0.18 + pow(mu, 256.0) * 0.25) * day * (1.0 - Rain);
+        sky += aurora(dir) * (1.0 - day) * (1.0 - Rain);
         // keep the vanilla moon and stars at night
         sky += max(scene - 0.25, 0.0) * (1.0 - day);
 
@@ -234,6 +272,7 @@ void main() {
     }
 
     if (!isSky && Ssao == 1) color *= ambientOcclusion(dist);
+    if (!isSky) color *= mix(1.0, contactShadow(rel, dist), Outdoor * (1.0 - storm));
 
     // height fog: dense low down, thin higher up
     float camF = exp(-FOG_HEIGHT_FALLOFF * clamp(CameraPos.y - FOG_BASE_Y, -16.0, 200.0));
