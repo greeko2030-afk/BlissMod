@@ -38,6 +38,10 @@ public class LumenLite implements ClientModInitializer {
         BlockPos pos = context.camera().getBlockPos();
         boolean rainy = context.world().getBiome(pos).value().getPrecipitation(pos) == Biome.Precipitation.RAIN;
         float rain = rainy ? context.world().getRainGradient(context.tickCounter().getTickDelta(false)) : 0.0f;
+        // real time of day: the GameTime uniform ignores /time set
+        float angle = context.world().getSkyAngleRadians(context.tickCounter().getTickDelta(false));
+        float sunX = (float) -Math.sin(angle);
+        float sunY = (float) Math.cos(angle);
         ShaderProgram[] programs = {
                 GameRenderer.getRenderTypeSolidProgram(), GameRenderer.getRenderTypeCutoutProgram(),
                 GameRenderer.getRenderTypeCutoutMippedProgram(), GameRenderer.getRenderTypeTranslucentProgram()};
@@ -45,6 +49,8 @@ public class LumenLite implements ClientModInitializer {
             if (program == null) continue;
             GlUniform uniform = program.getUniform("LumenRain");
             if (uniform != null) uniform.set(rain);
+            GlUniform sun = program.getUniform("LumenSun");
+            if (sun != null) sun.set(sunX, sunY, 0.0f);
             if (Config.fakePhysics) FakePhysics.upload(program, context.camera().getPos());
         }
     }
