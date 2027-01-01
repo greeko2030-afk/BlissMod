@@ -20,7 +20,7 @@ public abstract class SpriteAtlasTextureMixin {
     @Inject(method = "upload", at = @At("TAIL"))
     private void lumenlite$afterUpload(SpriteLoader.StitchResult result, CallbackInfo ci) {
         if (SpriteAtlasTexture.BLOCK_ATLAS_TEXTURE.equals(getId())) {
-            PbrAtlas.rebuild(result);
+            if (!dev.lumenlite.Compat.VULKAN) PbrAtlas.rebuild(result);
         }
     }
 }

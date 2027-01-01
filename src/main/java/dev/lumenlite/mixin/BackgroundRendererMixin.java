@@ -18,7 +18,7 @@ public abstract class BackgroundRendererMixin {
                                              CallbackInfo ci) {
         // Compare by enum name so no import of CameraSubmersionType is needed
         // (that class lives in a different package in some Yarn versions).
-        if (Config.clearWater && Config.atmosphere
+        if (!dev.lumenlite.Compat.VULKAN && Config.clearWater && Config.atmosphere
                 && camera.getSubmersionType().name().equals("WATER")) {
             // fog only starts at the very edge of the loaded chunks, so the world does not just end
             RenderSystem.setShaderFogStart(viewDistance * 0.9f);
