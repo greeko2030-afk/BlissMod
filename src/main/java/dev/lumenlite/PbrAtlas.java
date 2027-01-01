@@ -49,14 +49,8 @@ public final class PbrAtlas {
             int sw = sprite.getContents().getWidth();
             int sh = sprite.getContents().getHeight();
 
-            int hasNormal = blit(n, id, "_n", x, y, sw, sh);
-            found += hasNormal;
-            int hasSpecular = blit(s, id, "_s", x, y, sw, sh);
-            // solid blocks without resource pack maps get maps made from their colour texture
-            if (hasNormal == 0 && id.getPath().startsWith("block/") && material(id.getPath()) == 0
-                    && !id.getPath().startsWith("block/water_")) {
-                generate(n, hasSpecular == 0 ? s : null, id, x, y, sw, sh);
-            }
+            found += blit(n, id, "_n", x, y, sw, sh);
+            blit(s, id, "_s", x, y, sw, sh);
 
             boolean water = id.getPath().equals("block/water_still") || id.getPath().equals("block/water_flow");
             boolean aligned = sw == sh && sw % 16 == 0 && x % 16 == 0 && y % 16 == 0
@@ -111,52 +105,6 @@ public final class PbrAtlas {
         } catch (Exception e) {
             LumenLite.LOG.warn("Could not read {}: {}", file, e.toString());
             return 0;
-        }
-    }
-
-    /** Height from brightness (dark = deeper), normals from the height slope. LabPBR layout. */
-    private static void generate(NativeImage normal, NativeImage spec, Identifier sprite, int x, int y, int w, int h) {
-        Identifier file = Identifier.of(sprite.getNamespace(), "textures/" + sprite.getPath() + ".png");
-        Optional<Resource> resource = MinecraftClient.getInstance().getResourceManager().getResource(file);
-        if (resource.isEmpty()) return;
-
-        try (InputStream in = resource.get().getInputStream(); NativeImage src = NativeImage.read(in)) {
-            int frameW = src.getWidth();
-            int frameH = Math.min(src.getHeight(), frameW * h / w);
-            float[] height = new float[w * h];
-            float min = 255.0f, max = 0.0f;
-            for (int py = 0; py < h; py++) {
-                for (int px = 0; px < w; px++) {
-                    int c = src.getColor(px * frameW / w, py * frameH / h);
-                    if ((c >>> 24) < 255) return; // see-through textures stay flat
-                    float lum = (c & 255) * 0.2126f + ((c >> 8) & 255) * 0.7152f + ((c >> 16) & 255) * 0.0722f;
-                    height[py * w + px] = lum;
-                    min = Math.min(min, lum);
-                    max = Math.max(max, lum);
-                }
-            }
-            if (max - min < 8.0f) return;
-            for (int i = 0; i < height.length; i++) height[i] = (height[i] - min) / (max - min);
-
-            String name = sprite.getPath();
-            int smooth = name.contains("ice") || name.contains("glazed") ? 200
-                    : name.contains("polished") || name.endsWith("_block") ? 110 : 45;
-            for (int py = 0; py < h; py++) {
-                for (int px = 0; px < w; px++) {
-                    float dx = height[py * w + (px + 1) % w] - height[py * w + (px + w - 1) % w];
-                    float dy = height[((py + 1) % h) * w + px] - height[((py + h - 1) % h) * w + px];
-                    float nx = -dx * 1.2f, ny = -dy * 1.2f;
-                    float len = (float) Math.sqrt(nx * nx + ny * ny + 1.0f);
-                    int r = (int) (127.5f + 127.5f * nx / len);
-                    int g = (int) (127.5f + 127.5f * ny / len);
-                    int a = (int) (255.0f * (0.5f + 0.5f * height[py * w + px]));
-                    normal.setColor(x + px, y + py, (a << 24) | (255 << 16) | (g << 8) | r);
-                    // red = smoothness, green = F0, alpha 255 = no emission
-                    if (spec != null) spec.setColor(x + px, y + py, 0xFF000000 | (10 << 8) | smooth);
-                }
-            }
-        } catch (Exception e) {
-            LumenLite.LOG.warn("Could not generate maps for {}: {}", file, e.toString());
         }
     }
 

@@ -1,5 +1,9 @@
 package dev.lumenlite;
 
+import net.fabricmc.fabric.api.resource.ResourceManagerHelper;
+import net.fabricmc.fabric.api.resource.ResourcePackActivationType;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.util.Identifier;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
@@ -18,6 +22,13 @@ public class LumenLite implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         Config.load();
+        if (Compat.VULKAN) {
+            LOG.warn("VulkanMod found: LumenLite shaders are OpenGL only and stay disabled");
+            return;
+        }
+        ResourceManagerHelper.registerBuiltinResourcePack(Identifier.of("lumenlite", "lumen_core"),
+                FabricLoader.getInstance().getModContainer("lumenlite").orElseThrow(),
+                ResourcePackActivationType.ALWAYS_ENABLED);
         if (Config.fakePhysics || Config.gameplayPhysics) ClientTickEvents.END_CLIENT_TICK.register(FakePhysics::tick);
         WorldRenderEvents.START.register(context -> {
             PbrAtlas.bind();

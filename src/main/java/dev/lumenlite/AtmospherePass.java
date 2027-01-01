@@ -171,7 +171,7 @@ public final class AtmospherePass {
 
     private static boolean init() {
         try {
-            String common = read("/assets/minecraft/shaders/include/lumen_common.glsl");
+            String common = read("/resourcepacks/lumen_core/assets/minecraft/shaders/include/lumen_common.glsl");
             String vs = read("/assets/lumenlite/post/atmosphere.vsh");
             int atmosphere = link(vs, read("/assets/lumenlite/post/atmosphere.fsh").replace("//#COMMON", common));
             postProgram = link(vs, read("/assets/lumenlite/post/post.fsh"));
