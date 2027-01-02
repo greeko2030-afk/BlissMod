@@ -62,6 +62,16 @@ void main() {
             pos.xz += bend * weight;
         }
     }
+    // newly flowed fluid rises or sinks smoothly from its old height (alpha 255 = no motion data)
+    ivec2 lightUv = UV2 & 255;
+    bool fluid = kind == 255 || kind == 64;
+    int code = int(Color.a * 255.0 + 0.5);
+    if (fluid && code != 255 && (code & 127) != 64) {
+        int since = (UV2.x >> 8) | ((UV2.y >> 8) << 7) | ((code >> 7) << 14);
+        float age = mod(GameTime * 24000.0 - float(since) + 100.0, 24000.0) - 100.0;
+        float done = smoothstep(0.0, kind == 64 ? 40.0 : 8.0, age);
+        pos.y += float((code & 127) - 64) / 63.0 * (1.0 - done);
+    }
     // only raised fluid surface vertices move (block corners stay put, so no gaps)
     if ((kind == 255 || kind == 64) && fract(Position.y) > 0.05) {
         vec2 w = Position.xz * (6.28318530718 / 16.0);
@@ -96,13 +106,13 @@ void main() {
     gl_Position = ProjMat * ModelViewMat * vec4(pos, 1.0);
 
     vertexDistance = FogShape == 0 ? length(pos) : max(length(pos.xz), abs(pos.y));
-    vec2 light = clamp(vec2(UV2) / 256.0, vec2(0.5 / 16.0), vec2(15.5 / 16.0));
-    vertexColor = Color * texture(Sampler2, light);
+    vec2 light = clamp(vec2(lightUv) / 256.0, vec2(0.5 / 16.0), vec2(15.5 / 16.0));
+    vertexColor = vec4(Color.rgb, fluid ? 1.0 : Color.a) * texture(Sampler2, light);
     texCoord0 = UV0;
     plainLight = texture(Sampler2, light).rgb;
     viewPos = pos;
     localPos = Position;
     smoothNormal = Normal;
-    blockLight = clamp(float(UV2.x) / 240.0, 0.0, 1.0);
-    skyLight = clamp(float(UV2.y) / 240.0, 0.0, 1.0);
+    blockLight = clamp(float(lightUv.x) / 240.0, 0.0, 1.0);
+    skyLight = clamp(float(lightUv.y) / 240.0, 0.0, 1.0);
 }
