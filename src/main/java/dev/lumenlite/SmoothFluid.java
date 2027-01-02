@@ -36,6 +36,27 @@ public final class SmoothFluid {
             }
         }
         boolean covered = same(world.getFluidState(pos.up()), fluid);
+
+        // where this surface was a moment ago
+        long now = FluidMotion.time();
+        float duration = state.isIn(FluidTags.LAVA) ? FluidMotion.LAVA_TICKS : FluidMotion.WATER_TICKS;
+        boolean first = FluidMotion.firstBuild(pos, now);
+        FluidMotion.Level[][] levels = new FluidMotion.Level[4][4];
+        long changed = now - 1000L;
+        for (int i = 0; i < 4; i++) {
+            for (int j = 0; j < 4; j++) {
+                long key = BlockPos.asLong(pos.getX() + i - 1, pos.getY(), pos.getZ() + j - 1);
+                levels[i][j] = FluidMotion.update(key, h[i][j], now, first, duration);
+                if (i > 0 && i < 3 && j > 0 && j < 3) changed = Math.max(changed, levels[i][j].since());
+            }
+        }
+        boolean moving = !covered && now - changed < duration;
+        float[][] before = new float[4][4];
+        for (int i = 0; i < 4; i++) {
+            for (int j = 0; j < 4; j++) {
+                before[i][j] = moving ? levels[i][j].at(changed, duration) : h[i][j];
+            }
+        }
         boolean flat = true;
         for (float[] row : h) {
             for (float v : row) flat &= Math.abs(v - h[1][1]) < 0.001f;
@@ -47,16 +68,18 @@ public final class SmoothFluid {
             convex[k] = alone(world, fluid, pos, (k & 1) == 0 ? -1 : 1, (k & 2) == 0 ? -1 : 1);
             rounded |= convex[k];
         }
-        int n = flat && !rounded ? 2 : 4;
+        int n = flat && !rounded && !moving ? 2 : 4;
 
         int light = maxLight(WorldRenderer.getLightmapCoordinates(world, pos),
                 WorldRenderer.getLightmapCoordinates(world, pos.up()));
-        Mesh mesh = new Mesh(out, sprite, color, light, pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15, convex);
+        Mesh mesh = new Mesh(out, sprite, color, light, pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15, convex, (int) Math.floorMod(changed, 24000L));
 
         float[][] top = new float[n + 1][n + 1];
+        float[][] was = new float[n + 1][n + 1];
         for (int i = 0; i <= n; i++) {
             for (int j = 0; j <= n; j++) {
                 top[i][j] = covered ? 1.0f : surface(h, i / (float) n, j / (float) n);
+                was[i][j] = moving ? surface(before, i / (float) n, j / (float) n) : top[i][j];
             }
         }
 
@@ -67,15 +90,17 @@ public final class SmoothFluid {
                     int[][] c = {{i, j}, {i, j + 1}, {i + 1, j + 1}, {i + 1, j}};
                     float[] q = new float[20];
                     float[] normals = new float[12];
+                    float[] delta = new float[4];
                     for (int k = 0; k < 4; k++) {
                         float tx = c[k][0] / (float) n, tz = c[k][1] / (float) n;
                         float y = top[c[k][0]][c[k][1]];
+                        delta[k] = was[c[k][0]][c[k][1]] - y;
                         System.arraycopy(new float[] {tx, y, tz, tx, tz}, 0, q, k * 5, 5);
                         System.arraycopy(normal(h, tx, tz), 0, normals, k * 3, 3);
                     }
-                    mesh.emit(1.0f, q, normals, 0, 1, 2, 3);
+                    mesh.emit(1.0f, q, normals, delta, 0, 1, 2, 3);
                     // back face for looking up from under water; same diagonal, so the two never cross
-                    if (water) mesh.emit(1.0f, q, normals, 0, 3, 2, 1);
+                    if (water) mesh.emit(1.0f, q, normals, delta, 0, 3, 2, 1);
                 }
             }
         }
@@ -89,9 +114,11 @@ public final class SmoothFluid {
                 float a = i / (float) n, b = (i + 1) / (float) n;
                 float ha = alongX ? top[i][last] : top[last][i];
                 float hb = alongX ? top[i + 1][last] : top[last][i + 1];
+                float da = (alongX ? was[i][last] : was[last][i]) - ha;
+                float db = (alongX ? was[i + 1][last] : was[last][i + 1]) - hb;
                 float xa = alongX ? a : edge, za = alongX ? edge : a;
                 float xb = alongX ? b : edge, zb = alongX ? edge : b;
-                mesh.quad(alongX ? 0.8f : 0.6f,
+                mesh.quad(alongX ? 0.8f : 0.6f, new float[] {da, db, 0, 0},
                         xa, ha, za, a, 1.0f - ha,
                         xb, hb, zb, b, 1.0f - hb,
                         xb, 0.0f, zb, b, 1.0f,
@@ -100,7 +127,7 @@ public final class SmoothFluid {
         }
 
         if (!hidden(world, pos.down(), fluid)) {
-            mesh.quad(0.5f,
+            mesh.quad(0.5f, new float[4],
                     0, 0.001f, 0, 0, 0,
                     1, 0.001f, 0, 1, 0,
                     1, 0.001f, 1, 1, 1,
@@ -173,19 +200,20 @@ public final class SmoothFluid {
         return Math.max(a & 0xFFFF, b & 0xFFFF) | (Math.max(a >>> 16, b >>> 16) << 16);
     }
 
-    private record Mesh(VertexConsumer out, Sprite sprite, int color, int light, float x, float y, float z, boolean[] convex) {
+    private record Mesh(VertexConsumer out, Sprite sprite, int color, int light, float x, float y, float z,
+                        boolean[] convex, int since) {
         /** Four vertices as (x, y, z, u, v); emitted with both windings so it is visible from both sides. */
-        void quad(float shade, float... q) {
+        void quad(float shade, float[] delta, float... q) {
             float[] up = {0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0};
-            emit(shade, q, up, 0, 1, 2, 3);
-            emit(shade, q, up, 0, 3, 2, 1);
+            emit(shade, q, up, delta, 0, 1, 2, 3);
+            emit(shade, q, up, delta, 0, 3, 2, 1);
         }
 
-        void emit(float shade, float[] q, float[] normals, int... order) {
-            for (int i : order) vertex(shade, q, normals, i);
+        void emit(float shade, float[] q, float[] normals, float[] delta, int... order) {
+            for (int i : order) vertex(shade, q, normals, delta[i], i);
         }
 
-        private void vertex(float shade, float[] q, float[] normals, int i) {
+        private void vertex(float shade, float[] q, float[] normals, float delta, int i) {
             int o = i * 5;
             float r = ((color >> 16) & 255) / 255.0f * shade;
             float g = ((color >> 8) & 255) / 255.0f * shade;
@@ -197,10 +225,14 @@ public final class SmoothFluid {
                 px = (u * (float) Math.sqrt(Math.max(0.0f, 1.0f - w * w * 0.45f)) + 1.0f) * 0.5f;
                 pz = (w * (float) Math.sqrt(Math.max(0.0f, 1.0f - u * u * 0.45f)) + 1.0f) * 0.5f;
             }
+            // motion data rides in spare bits: height change in alpha, start time above the light values
+            int code = Math.max(1, Math.min(126, Math.round(delta * 63.0f) + 64));
+            int alpha = code | (((since >> 14) & 1) << 7);
+            int packedLight = (light & 0x00FF00FF) | ((since & 127) << 8) | (((since >> 7) & 127) << 24);
             out.vertex(x + px, y + q[o + 1], z + pz)
-                    .color(r, g, b, 1.0f)
+                    .color((int) (r * 255.0f), (int) (g * 255.0f), (int) (b * 255.0f), alpha)
                     .texture(sprite.getFrameU(q[o + 3]), sprite.getFrameV(q[o + 4]))
-                    .light(light)
+                    .light(packedLight)
                     .normal(normals[i * 3], normals[i * 3 + 1], normals[i * 3 + 2]);
         }
     }
