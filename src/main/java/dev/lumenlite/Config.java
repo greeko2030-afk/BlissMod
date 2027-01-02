@@ -26,6 +26,8 @@ public final class Config {
     public static boolean lavaFlowFar = true;
 
     public static boolean fakePhysics = true;
+    /** maple-coloured leaves and leaf litter in tree shade */
+    public static boolean autumnLeaves = true;
 
     public static boolean gameplayPhysics = true;
 
@@ -43,6 +45,7 @@ public final class Config {
             atmosphere = flag(props, "atmosphere");
             gameplayPhysics = flag(props, "gameplay_physics");
             fakePhysics = flag(props, "fake_physics");
+            autumnLeaves = flag(props, "autumn_leaves");
             clearWater = flag(props, "clear_water");
             lavaFlowFar = flag(props, "lava_flow_far");
             volumetricClouds = flag(props, "volumetric_clouds");

@@ -6,6 +6,9 @@ import net.minecraft.client.gl.ShaderProgram;
 import net.minecraft.client.world.ClientWorld;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.vehicle.BoatEntity;
+import net.minecraft.fluid.FlowableFluid;
+import net.minecraft.fluid.FluidState;
+import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.biome.Biome;
 import net.minecraft.particle.ParticleTypes;
 import net.minecraft.registry.tag.FluidTags;
@@ -27,6 +30,9 @@ public final class FakePhysics {
     private static final Map<Entity, Last> LAST = new WeakHashMap<>();
     private static ClientWorld lastWorld;
     private static int next;
+    private static final int FALL_SLOTS = 4;
+    private static final double[][] FALLS = new double[FALL_SLOTS][3];
+    private static int falls;
 
     private static final class Last {
         boolean wet, ground;
@@ -52,6 +58,7 @@ public final class FakePhysics {
         }
 
         if (!Config.fakePhysics) return;
+        if (world.getTime() % 10 == 0) findFalls(world, client.player.getBlockPos());
 
         for (Entity e : world.getEntities()) {
             if (e.squaredDistanceTo(client.player) > 24 * 24) continue;
@@ -86,6 +93,34 @@ public final class FakePhysics {
             last.ground = ground;
             last.dy = dy;
         }
+    }
+
+    /** Places where a falling stream lands in water, the four nearest the player. */
+    private static void findFalls(ClientWorld world, BlockPos centre) {
+        java.util.List<BlockPos> found = new java.util.ArrayList<>();
+        for (BlockPos pos : BlockPos.iterate(centre.add(-10, -6, -10), centre.add(10, 3, 10))) {
+            FluidState here = world.getFluidState(pos);
+            if (!here.isIn(FluidTags.WATER) || !falling(here)) continue;
+            FluidState below = world.getFluidState(pos.down());
+            if (below.isIn(FluidTags.WATER) && !falling(below)) found.add(pos.toImmutable());
+        }
+        found.sort(java.util.Comparator.comparingDouble(p -> p.getSquaredDistance(centre)));
+        falls = Math.min(FALL_SLOTS, found.size());
+        for (int i = 0; i < falls; i++) {
+            BlockPos p = found.get(i);
+            FALLS[i][0] = p.getX() + 0.5;
+            FALLS[i][1] = p.getY() - 1 + world.getFluidState(p.down()).getHeight();
+            FALLS[i][2] = p.getZ() + 0.5;
+            for (int k = 0; k < 6; k++) {
+                double a = world.random.nextDouble() * Math.PI * 2;
+                world.addParticle(ParticleTypes.SPLASH, FALLS[i][0] + Math.cos(a) * 0.45, FALLS[i][1] + 0.1,
+                        FALLS[i][2] + Math.sin(a) * 0.45, Math.cos(a) * 0.1, 0.0, Math.sin(a) * 0.1);
+            }
+        }
+    }
+
+    private static boolean falling(FluidState state) {
+        return state.contains(FlowableFluid.FALLING) && state.get(FlowableFluid.FALLING);
     }
 
     private static void add(double x, double y, double z, int level) {
@@ -125,6 +160,12 @@ public final class FakePhysics {
     /** xyz = camera-relative position, w = level * 10 + age in seconds. */
     public static void upload(ShaderProgram program, Vec3d camera) {
         long now = System.nanoTime();
+        for (int i = 0; i < FALL_SLOTS; i++) {
+            GlUniform uniform = program.getUniform("LumenFall" + i);
+            if (uniform == null) continue;
+            uniform.set((float) (FALLS[i][0] - camera.x), (float) (FALLS[i][1] - camera.y),
+                    (float) (FALLS[i][2] - camera.z), i < falls ? 1.0f : 0.0f);
+        }
         for (int i = 0; i < SLOTS; i++) {
             GlUniform uniform = program.getUniform("LumenHit" + i);
             if (uniform == null) continue;

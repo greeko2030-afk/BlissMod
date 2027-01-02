@@ -8,6 +8,7 @@ import net.minecraft.client.render.WorldRenderer;
 import net.minecraft.client.texture.Sprite;
 import net.minecraft.fluid.Fluid;
 import net.minecraft.fluid.FluidState;
+import net.minecraft.registry.tag.FluidTags;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
 import net.minecraft.world.BlockRenderView;
@@ -39,11 +40,18 @@ public final class SmoothFluid {
         for (float[] row : h) {
             for (float v : row) flat &= Math.abs(v - h[1][1]) < 0.001f;
         }
-        int n = flat ? 2 : 4;
+        // an outer corner touched by this block alone gets rounded off
+        boolean[] convex = new boolean[4];
+        boolean rounded = false;
+        for (int k = 0; k < 4; k++) {
+            convex[k] = alone(world, fluid, pos, (k & 1) == 0 ? -1 : 1, (k & 2) == 0 ? -1 : 1);
+            rounded |= convex[k];
+        }
+        int n = flat && !rounded ? 2 : 4;
 
         int light = maxLight(WorldRenderer.getLightmapCoordinates(world, pos),
                 WorldRenderer.getLightmapCoordinates(world, pos.up()));
-        Mesh mesh = new Mesh(out, sprite, color, light, pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15);
+        Mesh mesh = new Mesh(out, sprite, color, light, pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15, convex);
 
         float[][] top = new float[n + 1][n + 1];
         for (int i = 0; i <= n; i++) {
@@ -53,15 +61,21 @@ public final class SmoothFluid {
         }
 
         if (!covered) {
+            boolean water = state.isIn(FluidTags.WATER);
             for (int i = 0; i < n; i++) {
                 for (int j = 0; j < n; j++) {
-                    float x0 = i / (float) n, x1 = (i + 1) / (float) n;
-                    float z0 = j / (float) n, z1 = (j + 1) / (float) n;
-                    mesh.quad(1.0f,
-                            x0, top[i][j], z0, x0, z0,
-                            x0, top[i][j + 1], z1, x0, z1,
-                            x1, top[i + 1][j + 1], z1, x1, z1,
-                            x1, top[i + 1][j], z0, x1, z0);
+                    int[][] c = {{i, j}, {i, j + 1}, {i + 1, j + 1}, {i + 1, j}};
+                    float[] q = new float[20];
+                    float[] normals = new float[12];
+                    for (int k = 0; k < 4; k++) {
+                        float tx = c[k][0] / (float) n, tz = c[k][1] / (float) n;
+                        float y = top[c[k][0]][c[k][1]];
+                        System.arraycopy(new float[] {tx, y, tz, tx, tz}, 0, q, k * 5, 5);
+                        System.arraycopy(normal(h, tx, tz), 0, normals, k * 3, 3);
+                    }
+                    mesh.emit(1.0f, q, normals, 0, 1, 2, 3);
+                    // back face for looking up from under water; same diagonal, so the two never cross
+                    if (water) mesh.emit(1.0f, q, normals, 0, 3, 2, 1);
                 }
             }
         }
@@ -95,6 +109,13 @@ public final class SmoothFluid {
         return true;
     }
 
+    private static boolean alone(BlockRenderView world, Fluid fluid, BlockPos pos, int dx, int dz) {
+        for (BlockPos other : new BlockPos[] {pos.add(dx, 0, 0), pos.add(0, 0, dz)}) {
+            if (same(world.getFluidState(other), fluid) || world.getBlockState(other).isSolid()) return false;
+        }
+        return !same(world.getFluidState(pos.add(dx, 0, dz)), fluid);
+    }
+
     private static boolean same(FluidState state, Fluid fluid) {
         return !state.isEmpty() && state.getFluid().matchesType(fluid);
     }
@@ -120,7 +141,7 @@ public final class SmoothFluid {
                     sum += height * w;
                     weight += w;
                 } else if (!block.isSolid()) {
-                    weight += 1.0f;
+                    weight += 3.0f; // open air pulls the front down into a rounded lip
                 }
             }
         }
@@ -137,30 +158,50 @@ public final class SmoothFluid {
     private static float surface(float[][] h, float tx, float tz) {
         float[] r = new float[4];
         for (int i = 0; i < 4; i++) r[i] = spline(h[i][0], h[i][1], h[i][2], h[i][3], tz);
-        return Math.max(0.02f, Math.min(1.0f, spline(r[0], r[1], r[2], r[3], tx)));
+        return Math.max(0.02f, Math.min(0.995f, spline(r[0], r[1], r[2], r[3], tx)));
+    }
+
+    private static float[] normal(float[][] h, float tx, float tz) {
+        float e = 0.05f;
+        float dx = (surface(h, tx + e, tz) - surface(h, tx - e, tz)) / (2 * e);
+        float dz = (surface(h, tx, tz + e) - surface(h, tx, tz - e)) / (2 * e);
+        float len = (float) Math.sqrt(dx * dx + dz * dz + 1.0f);
+        return new float[] {-dx / len, 1.0f / len, -dz / len};
     }
 
     private static int maxLight(int a, int b) {
         return Math.max(a & 0xFFFF, b & 0xFFFF) | (Math.max(a >>> 16, b >>> 16) << 16);
     }
 
-    private record Mesh(VertexConsumer out, Sprite sprite, int color, int light, float x, float y, float z) {
+    private record Mesh(VertexConsumer out, Sprite sprite, int color, int light, float x, float y, float z, boolean[] convex) {
         /** Four vertices as (x, y, z, u, v); emitted with both windings so it is visible from both sides. */
         void quad(float shade, float... q) {
-            for (int i = 0; i < 4; i++) vertex(shade, q, i);
-            for (int i = 3; i >= 0; i--) vertex(shade, q, i);
+            float[] up = {0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0};
+            emit(shade, q, up, 0, 1, 2, 3);
+            emit(shade, q, up, 0, 3, 2, 1);
         }
 
-        private void vertex(float shade, float[] q, int i) {
+        void emit(float shade, float[] q, float[] normals, int... order) {
+            for (int i : order) vertex(shade, q, normals, i);
+        }
+
+        private void vertex(float shade, float[] q, float[] normals, int i) {
             int o = i * 5;
             float r = ((color >> 16) & 255) / 255.0f * shade;
             float g = ((color >> 8) & 255) / 255.0f * shade;
             float b = (color & 255) / 255.0f * shade;
-            out.vertex(x + q[o], y + q[o + 1], z + q[o + 2])
+            float u = q[o] * 2.0f - 1.0f, w = q[o + 2] * 2.0f - 1.0f;
+            float px = q[o], pz = q[o + 2];
+            if (convex[(u > 0 ? 1 : 0) + (w > 0 ? 2 : 0)]) {
+                // square to circle, in this quarter only; edges shared with neighbours stay put
+                px = (u * (float) Math.sqrt(Math.max(0.0f, 1.0f - w * w * 0.45f)) + 1.0f) * 0.5f;
+                pz = (w * (float) Math.sqrt(Math.max(0.0f, 1.0f - u * u * 0.45f)) + 1.0f) * 0.5f;
+            }
+            out.vertex(x + px, y + q[o + 1], z + pz)
                     .color(r, g, b, 1.0f)
                     .texture(sprite.getFrameU(q[o + 3]), sprite.getFrameV(q[o + 4]))
                     .light(light)
-                    .normal(0.0f, 1.0f, 0.0f);
+                    .normal(normals[i * 3], normals[i * 3 + 1], normals[i * 3 + 2]);
         }
     }
 }

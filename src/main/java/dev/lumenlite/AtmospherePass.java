@@ -117,6 +117,7 @@ public final class AtmospherePass {
         GL20.glUniform1f(loc("Outdoor"), ATMOSPHERE.outdoor);
         GL20.glUniform1f(loc("Rain"), rain);
         GL20.glUniform1f(loc("Thunder"), thunder);
+        GL20.glUniform1f(loc("Overcast"), Weather.overcast);
         GL20.glUniform1f(loc("Seconds"), seconds);
         GL20.glUniform1i(loc("VolumetricClouds"), Config.volumetricClouds ? 1 : 0);
         GL20.glUniform1i(loc("PlanarClouds"), Config.planarClouds ? 1 : 0);
@@ -207,6 +208,10 @@ public final class AtmospherePass {
         GL20.glShaderSource(shader, source);
         GL20.glCompileShader(shader);
         if (GL20.glGetShaderi(shader, GL20.GL_COMPILE_STATUS) == GL11.GL_FALSE) {
+            String[] lines = source.split("\n");
+            StringBuilder dump = new StringBuilder();
+            for (int i = 0; i < lines.length; i++) dump.append(i + 1).append(": ").append(lines[i]).append('\n');
+            LumenLite.LOG.error("Rejected shader source:\n{}", dump);
             throw new IllegalStateException(GL20.glGetShaderInfoLog(shader));
         }
         return shader;

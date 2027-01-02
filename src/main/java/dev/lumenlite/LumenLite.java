@@ -30,6 +30,7 @@ public class LumenLite implements ClientModInitializer {
                 FabricLoader.getInstance().getModContainer("lumenlite").orElseThrow(),
                 ResourcePackActivationType.ALWAYS_ENABLED);
         if (Config.fakePhysics || Config.gameplayPhysics) ClientTickEvents.END_CLIENT_TICK.register(FakePhysics::tick);
+        ClientTickEvents.END_CLIENT_TICK.register(Weather::tick);
         WorldRenderEvents.START.register(context -> {
             PbrAtlas.bind();
             setRain(context);
@@ -62,6 +63,8 @@ public class LumenLite implements ClientModInitializer {
             if (uniform != null) uniform.set(rain);
             GlUniform sun = program.getUniform("LumenSun");
             if (sun != null) sun.set(sunX, sunY, 0.0f);
+            GlUniform autumn = program.getUniform("LumenAutumn");
+            if (autumn != null) autumn.set(Config.autumnLeaves ? 1.0f : 0.0f);
             if (Config.fakePhysics) FakePhysics.upload(program, context.camera().getPos());
         }
     }

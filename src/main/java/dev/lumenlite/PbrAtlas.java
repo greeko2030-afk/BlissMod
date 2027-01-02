@@ -81,7 +81,9 @@ public final class PbrAtlas {
         if (!path.startsWith("block/")) return 0;
         if (name.equals("lava_still") || name.equals("lava_flow")) return 64;
         if (name.equals("tall_grass_top") || name.equals("large_fern_top") || name.equals("tall_seagrass_top")) return 160;
-        if (name.endsWith("_leaves") || name.equals("kelp") || name.equals("kelp_plant")) return 192;
+        if (name.matches("(oak|birch|dark_oak|acacia|jungle|mangrove)_leaves")) return 192;
+        if (name.endsWith("_leaves") || name.equals("kelp") || name.equals("kelp_plant")) return 200;
+        if (name.equals("grass_block_top")) return 96;
         if (name.matches("short_grass|fern|tall_grass_bottom|large_fern_bottom|seagrass|tall_seagrass_bottom|dandelion"
                 + "|poppy|blue_orchid|allium|azure_bluet|oxeye_daisy|cornflower|lily_of_the_valley|.*_tulip|wheat_stage\\d")) return 128;
         return 0;
