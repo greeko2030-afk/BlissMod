@@ -20,7 +20,7 @@ public abstract class FluidRendererMixin {
     private void lumenlite$smooth(BlockRenderView world, BlockPos pos, VertexConsumer consumer,
                                   BlockState blockState, FluidState fluidState, CallbackInfo ci) {
         boolean vanilla = fluidState.isIn(FluidTags.WATER) || fluidState.isIn(FluidTags.LAVA);
-        if (!Compat.VULKAN && vanilla && SmoothFluid.render(world, pos, consumer, fluidState)) {
+        if (!Compat.VULKAN && dev.lumenlite.Config.smoothFluid && vanilla && SmoothFluid.render(world, pos, consumer, fluidState)) {
             ci.cancel();
         }
     }
