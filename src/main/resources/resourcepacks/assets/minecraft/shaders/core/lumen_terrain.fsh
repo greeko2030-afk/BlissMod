@@ -19,6 +19,8 @@ uniform float GameTime;
 uniform float AlphaCutoff;
 uniform int PomEnabled;
 uniform float LumenRain;
+uniform float LumenAutumn;
+uniform vec4 LumenFall0, LumenFall1, LumenFall2, LumenFall3;
 uniform vec3 LumenSun;
 uniform vec4 LumenHit0, LumenHit1, LumenHit2, LumenHit3, LumenHit4, LumenHit5, LumenHit6, LumenHit7;
 
@@ -30,6 +32,8 @@ in vec3 viewPos;
 in vec3 localPos;
 in float skyLight;
 in float blockLight;
+in vec3 smoothNormal;
+in vec3 plainLight;
 
 out vec4 fragColor;
 
@@ -81,10 +85,67 @@ vec2 hitSlope(vec3 at) {
         float age = hits[i].w - level * 10.0;
         vec2 d = at.xz - hits[i].xz;
         float r = length(d);
-        float x = (r - age * 1.5) * 11.0;
-        g += d / max(r, 0.001) * sin(x) * exp(-x * x * 0.05 - age * 1.3) * level * 0.14 / sqrt(1.0 + r * 2.0);
+        vec2 way = d / max(r, 0.001);
+        float x = (r - age * 1.4) * 9.0;      // long gravity waves
+        float c = (r - age * 2.3) * 26.0;     // fine capillary ripples run ahead and die sooner
+        float wave = sin(x) * exp(-x * x * 0.05 - age * 1.2) + 0.6 * sin(c) * exp(-c * c * 0.02 - age * 3.5);
+        float dip = r * exp(-r * r * 12.0 - age * 9.0) * 6.0;
+        g += way * (wave * 0.14 / sqrt(1.0 + r * 2.0) + dip * 0.12) * level;
+    }
+    // a stream pouring in keeps sending rings; where two sets cross they add or cancel
+    vec4 streams[4] = vec4[4](LumenFall0, LumenFall1, LumenFall2, LumenFall3);
+    float t = GameTime * 6.28318530718;
+    for (int i = 0; i < 4; i++) {
+        if (streams[i].w < 0.5 || abs(at.y - streams[i].y) > 1.0) continue;
+        vec2 d = at.xz - streams[i].xz;
+        float r = length(d);
+        float wave = cos(r * 9.0 - t * 2400.0) * exp(-r * 0.55) * 0.22
+                   + cos(r * 24.0 - t * 4800.0) * exp(-r * 1.6) * 0.16;
+        g += d / max(r, 0.001) * wave;
     }
     return g;
+}
+
+float streamFoam(vec3 at) {
+    vec4 streams[4] = vec4[4](LumenFall0, LumenFall1, LumenFall2, LumenFall3);
+    float foam = 0.0;
+    for (int i = 0; i < 4; i++) {
+        if (streams[i].w < 0.5 || abs(at.y - streams[i].y) > 1.0) continue;
+        foam = max(foam, 1.0 - smoothstep(0.3, 1.1, length(at.xz - streams[i].xz)));
+    }
+    return foam;
+}
+
+// scattered maple leaves in one plane. rgb = leaf colour, a = how much a leaf covers here
+vec4 mapleLeaves(vec2 p, float amount) {
+    vec2 base = floor(p);
+    vec4 result = vec4(0.0);
+    float highest = -1.0;
+    for (int j = -1; j <= 1; j++) {
+        for (int i = -1; i <= 1; i++) {
+            vec2 cell = base + vec2(float(i), float(j));
+            vec2 id = mod(cell, 64.0);
+            float h = lumenHash(id), k = lumenHash(id + 19.7), m = lumenHash(id + 41.3);
+            if (m > amount || h <= highest) continue;
+            vec2 d = p - cell - vec2(h, k) * 0.6 - 0.2;
+            float angle = atan(d.y, d.x) + k * 6.2831853;
+            float lobe = pow(abs(cos(angle * 2.5)), 0.7);
+            float edge = 0.40 + 0.38 * lobe + 0.05 * abs(sin(angle * 17.0));
+            float r = length(d);
+            if (r > edge) continue;
+            highest = h;
+            float pick = fract(h * 7.13 + k * 3.1);
+            vec3 c = pick < 0.34 ? vec3(0.78, 0.08, 0.06) : pick < 0.58 ? vec3(0.94, 0.40, 0.04)
+                   : pick < 0.76 ? vec3(0.97, 0.72, 0.06) : pick < 0.86 ? vec3(0.55, 0.70, 0.08)
+                   : vec3(0.44, 0.04, 0.09);
+            // one vein down the middle of each of the five lobes
+            float vein = (1.0 - smoothstep(0.01, 0.05, r * abs(sin(angle * 2.5)) / 2.5)) * step(0.5, lobe);
+            c = mix(c, c * 1.5 + vec3(0.08, 0.05, 0.0), vein * 0.5);
+            c *= 0.72 + 0.4 * (r / edge) + 0.12 * lumenHash(id + floor(d * 9.0));
+            result = vec4(c, 1.0);
+        }
+    }
+    return result;
 }
 
 // tiling value noise
@@ -107,9 +168,9 @@ float caustic(vec2 p) {
 
 // ---- lava: hot at the source, cooling into dark crust down the flow ----
 // heat 1 = source (cracked, glowing), ~0.5 = flowing orange with crust patches, 0 = cooled black rope lava
-vec3 lavaLook(vec2 xz, float heat, vec2 flow, float tilt) {
+vec3 lavaLayer(vec2 xz, float heat, vec2 drift, float tilt) {
     // slow drift along the flow, faster on steeper ground
-    vec2 drift = flow * GameTime * 96.0 * (0.4 + 0.6 * tilt);
+    // drift is a small bounded offset, so a bend in the flow cannot tear the pattern
     vec2 p = xz * 2.0;
     vec2 warp = vec2(tileNoise(p * 0.5 - drift * 0.25, vec2(16.0)),
                      tileNoise(p * 0.5 + 7.0 - drift * 0.25, vec2(16.0))) - 0.5;
@@ -151,6 +212,16 @@ vec3 lavaLook(vec2 xz, float heat, vec2 flow, float tilt) {
     float toe = 1.0 - abs(2.0 * tileNoise(q * 0.7 + 11.0, vec2(22.4)) - 1.0);
     vec3 breakout = orange * smoothstep(0.955, 0.995, toe) * smoothstep(0.1, 0.5, heat) * crust;
     return mix(molten, rock + glowCrack, crust) + breakout;
+}
+
+// two copies slide downhill half a cycle apart and cross-fade: endless flow along any slope
+vec3 lavaLook(vec2 xz, float heat, vec2 flow, float tilt) {
+    float t = GameTime * 150.0;
+    float a = fract(t), b = fract(t + 0.5);
+    vec2 way = flow * (0.8 + 1.6 * tilt);
+    vec3 first = lavaLayer(xz, heat, way * (a - 0.5), tilt);
+    vec3 second = lavaLayer(xz + 7.3, heat, way * (b - 0.5), tilt);
+    return mix(first, second, abs(2.0 * a - 1.0));
 }
 
 // water that flows: soft long ripples pushed along the slope instead of frame-by-frame texture
@@ -209,6 +280,7 @@ void main() {
     vec3 V = -viewPos / max(dist, 0.001);
     vec3 N = normalize(cross(px, py));
     if (dot(N, V) < 0.0) N = -N;
+    vec3 faceN = N;
 
     // tangent space without changing the vertex format
     float det = dx.x * dy.y - dy.x * dx.y;
@@ -223,6 +295,8 @@ void main() {
     int kind = int(info.a * 255.0 + 0.5);
     bool water = kind == 255;
     bool lava = kind == 64;
+    // fluids: interpolated normal from the curved surface, so triangles never show
+    if ((water || lava) && abs(faceN.y) > 0.5) N = normalize(smoothNormal) * sign(faceN.y);
     float fade = 1.0 - smoothstep(POM_NEAR, POM_FAR, dist);
     bool pbr = !water && !lava && hasTbn && size > 0.0 && fade > 0.0;
 
@@ -252,7 +326,6 @@ void main() {
 
     // lava heat comes from the surface height: a source is nearly full, each block of flow is one level lower
     float heightFrac = fract(localPos.y + 0.001);
-    float hx = dFdx(heightFrac), hy = dFdy(heightFrac);   // derivatives outside any branch
     float heat = 0.0;
     vec2 lavaFlow = vec2(0.0, 1.0);
     float lavaTilt = 0.0;
@@ -260,13 +333,9 @@ void main() {
         float h = N.y > 0.5 ? heightFrac : 0.62;
         heat = clamp((h - 0.12) / 0.78, 0.0, 1.0);
         if (N.y > 0.5) {
-            // downhill direction from the height gradient on screen
-            float det2 = px.x * py.z - px.z * py.x;
-            if (abs(det2) > 1e-8) {
-                vec2 g = vec2(py.z * hx - px.z * hy, -py.x * hx + px.x * hy) / det2;
-                lavaTilt = clamp(length(g) * 2.0, 0.0, 1.0);
-                if (lavaTilt > 0.02) lavaFlow = -normalize(g);
-            }
+            // the horizontal part of the normal points downhill
+            lavaTilt = clamp(length(N.xz) / N.y * 2.0, 0.0, 1.0);
+            if (lavaTilt > 0.02) lavaFlow = normalize(N.xz);
         }
         uv = wrapUv(texCoord0, origin, size, atlas);
     }
@@ -335,6 +404,12 @@ void main() {
         float edge = max(1.0 - smoothstep(0.0, 0.3, depthDown), (1.0 - smoothstep(0.96, 0.999, N.y)) * 0.45);
         float froth = tileNoise(localPos.xz * 4.0 + slope * 8.0 + GameTime * 640.0, vec2(64.0));
         color.rgb = mix(color.rgb, vec3(0.9, 0.93, 0.95) * lit, edge * smoothstep(0.35, 0.75, froth));
+        // churned white water where a stream lands
+        float churn = streamFoam(viewPos);
+        if (churn > 0.0) {
+            float bubbles = tileNoise(localPos.xz * 6.0 + GameTime * 2400.0, vec2(96.0));
+            color.rgb = mix(color.rgb, vec3(0.92, 0.95, 0.97) * lit, churn * smoothstep(0.3, 0.7, bubbles));
+        }
         color.a = 1.0;
     } else if (water && N.y < -0.7) {
         // seen from below: sky only inside a ~48.6 degree cone, mirror-like outside it
@@ -380,6 +455,20 @@ void main() {
         if (s.a < 254.5 / 255.0) {
             float glow = s.a * 255.0 / 254.0;
             color.rgb = max(color.rgb, albedo.rgb * glow);
+        }
+    }
+
+    // autumn: maple-coloured foliage, and fallen leaves on grass in the shade of trees
+    if (LumenAutumn > 0.5 && (kind == 192 || (kind == 96 && N.y > 0.9 && skyLight > 0.45 && skyLight < 0.95))) {
+        vec3 an = abs(N);
+        vec2 plane = an.y > 0.5 ? localPos.xz : an.x > 0.5 ? localPos.zy : localPos.xy;
+        vec4 leaf = mapleLeaves(plane * 4.0, kind == 96 ? 0.55 : 1.0);
+        float shade = 0.75 + 0.25 * N.y;
+        if (kind == 192) {
+            vec3 under = vec3(0.30, 0.07, 0.04) * (0.5 + albedo.g);
+            color.rgb = mix(under, leaf.rgb, leaf.a) * plainLight * shade;
+        } else {
+            color.rgb = mix(color.rgb, leaf.rgb * plainLight, leaf.a);
         }
     }
 

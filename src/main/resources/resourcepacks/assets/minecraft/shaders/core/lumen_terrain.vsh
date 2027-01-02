@@ -15,6 +15,7 @@ uniform sampler2D Sampler0;
 uniform sampler2D Sampler5;
 uniform float GameTime;
 uniform float LumenRain;
+uniform vec4 LumenFall0, LumenFall1, LumenFall2, LumenFall3;
 uniform vec4 LumenHit0, LumenHit1, LumenHit2, LumenHit3, LumenHit4, LumenHit5, LumenHit6, LumenHit7;
 
 
@@ -25,19 +26,21 @@ out vec3 viewPos;     // camera-relative, world axis
 out vec3 localPos;    // position inside the chunk section
 out float skyLight;
 out float blockLight;
+out vec3 smoothNormal;
+out vec3 plainLight;   // lightmap without the biome tint
 
 void main() {
     vec3 pos = Position + ChunkOffset;
     // fake wind: only vertices move, nothing is simulated
     vec4 info = textureLod(Sampler5, UV0, 0.0);
     int kind = int(info.a * 255.0 + 0.5);
-    if (kind == 128 || kind == 160 || kind == 192) {
+    if (kind == 128 || kind == 160 || kind == 192 || kind == 200) {
         float t = GameTime * 6.28318530718;
         vec3 q = Position * (6.28318530718 / 16.0);
-        float phase = q.x * 3.0 + q.z * 2.0 + (kind == 192 ? q.y * 5.0 : 0.0);
+        float phase = q.x * 3.0 + q.z * 2.0 + (kind >= 192 ? q.y * 5.0 : 0.0);
         vec2 sway = vec2(sin(t * 500.0 + phase), cos(t * 620.0 + phase))
                   * (1.0 + LumenRain * 1.5) * float(UV2.y) / 240.0;
-        if (kind == 192) {
+        if (kind >= 192) {
             pos.xz += sway * 0.022;
         } else {
             float inSprite = UV0.y * float(textureSize(Sampler0, 0).y) - floor(info.g * 255.0 + 0.5) * 16.0;
@@ -66,11 +69,28 @@ void main() {
         if (kind == 255) {
             pos.y += (sin(w.x * 3.0 + w.y + t * 600.0) * 0.6 + sin(w.y * 5.0 - w.x * 2.0 + t * 880.0) * 0.4)
                      * (0.035 + LumenRain * 0.015) - 0.015;
+            // impacts really move the surface: a dip first, then rings running outward
+            vec4 hits[8] = vec4[8](LumenHit0, LumenHit1, LumenHit2, LumenHit3, LumenHit4, LumenHit5, LumenHit6, LumenHit7);
+            for (int i = 0; i < 8; i++) {
+                float level = floor(hits[i].w / 10.0);
+                if (level < 1.0 || abs(pos.y - hits[i].y) > 1.0) continue;
+                float age = hits[i].w - level * 10.0;
+                float r = length(pos.xz - hits[i].xz);
+                float x = (r - age * 1.4) * 5.0;
+                pos.y += level * (0.022 * cos(x) * exp(-x * x * 0.08 - age * 1.2)
+                                  - 0.05 * exp(-r * r * 6.0 - age * 8.0));
+            }
+            vec4 streams[4] = vec4[4](LumenFall0, LumenFall1, LumenFall2, LumenFall3);
+            for (int i = 0; i < 4; i++) {
+                if (streams[i].w < 0.5 || abs(pos.y - streams[i].y) > 1.0) continue;
+                float r = length(pos.xz - streams[i].xz);
+                pos.y += 0.05 * sin(r * 5.0 - t * 2400.0) * exp(-r * 0.6) - 0.07 * exp(-r * r * 3.0);
+            }
         } else {
             // rounded toes plus slow swelling as fresh lava pushes under the crust
-            float lobe = abs(sin(w.x * 5.0 + sin(w.y * 3.0)) * sin(w.y * 6.0 + sin(w.x * 2.0)));
-            float swell = 0.5 + 0.5 * sin(t * 90.0 + w.x * 2.0 + w.y * 3.0);
-            pos.y += lobe * (0.05 + 0.04 * swell) - 0.02;
+            float lobe = sin(w.x * 3.0 + sin(w.y * 2.0)) * sin(w.y * 3.0 + sin(w.x * 2.0));
+            float swell = 0.5 + 0.5 * sin(t * 90.0 + w.x * 2.0 + w.y);
+            pos.y += lobe * lobe * (0.05 + 0.03 * swell) - 0.015;
         }
     }
     gl_Position = ProjMat * ModelViewMat * vec4(pos, 1.0);
@@ -79,8 +99,10 @@ void main() {
     vec2 light = clamp(vec2(UV2) / 256.0, vec2(0.5 / 16.0), vec2(15.5 / 16.0));
     vertexColor = Color * texture(Sampler2, light);
     texCoord0 = UV0;
+    plainLight = texture(Sampler2, light).rgb;
     viewPos = pos;
     localPos = Position;
+    smoothNormal = Normal;
     blockLight = clamp(float(UV2.x) / 240.0, 0.0, 1.0);
     skyLight = clamp(float(UV2.y) / 240.0, 0.0, 1.0);
 }
