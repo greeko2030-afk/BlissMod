@@ -17,6 +17,22 @@ processResources {
     filesMatching('fabric.mod.json') {
         expand 'version': project.version
     }
+
+    // old shader copies that must not end up in the jar
+    exclude 'assets/minecraft/**'
+
+    // the repo keeps the shader pack directly in resourcepacks/, the mod needs it in resourcepacks/lumen_core/
+    filesMatching(['resourcepacks/assets/**', 'resourcepacks/pack.mcmeta']) {
+        path = path.replaceFirst('resourcepacks/', 'resourcepacks/lumen_core/')
+    }
+
+    // fail the build instead of making a jar without clouds
+    doLast {
+        def common = new File(destinationDir, 'resourcepacks/lumen_core/assets/minecraft/shaders/include/lumen_common.glsl')
+        if (!common.exists()) {
+            throw new GradleException('Shader pack missing from the build: ' + common)
+        }
+    }
 }
 
 tasks.withType(JavaCompile).configureEach {
